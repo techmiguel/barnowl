@@ -282,7 +282,7 @@ main{max-width:44rem;margin:0 auto;padding:1.2rem}h1{font-size:1.1rem;letter-spa
 .ok{color:#8fb7a8}.small{font-size:.8rem;color:#8b9aa4}form{display:grid;gap:.5rem;margin-top:1rem}input,button{background:#182026;color:#e8eef2;border:1px solid #2a3944;border-radius:.4rem;padding:.5rem}
 </style></head><body><main><h1>BARNOWL</h1>"#;
 
-const INDEX_FOOTER: &str = r#"<p class="small">Esta estacion no usa nube: mide, decide y publica en la red local.</p></main></body></html>"#;
+const INDEX_FOOTER: &str = r#"<p class="small"><a href="/setup">Configurar red WiFi</a></p><p class="small">Esta estacion no usa nube: mide, decide y publica en la red local.</p></main></body></html>"#;
 
 const SETUP_HTML: &str = r#"<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>barnowl setup</title><style>
@@ -423,7 +423,13 @@ fn route(request: &[u8]) -> Response {
 
 fn dispatch(state: &AppState, method: &str, path: &str, query: &str, body: &str) -> Response {
     match (method, path) {
-        ("GET", "/") => html_response(dashboard(state)),
+        ("GET", "/") => {
+            if state.config.has_wifi() {
+                html_response(dashboard(state))
+            } else {
+                html_response(setup_page(state))
+            }
+        }
         ("GET", "/setup") => html_response(setup_page(state)),
         ("POST", "/setup") => setup_post(state, body),
         ("GET", "/api/v1/now") => json_response(now_json(state)),
@@ -577,10 +583,7 @@ fn push_sparkline(out: &mut String, history: &[Sample]) {
     );
 }
 
-fn setup_page(state: &AppState) -> String {
-    if state.config.has_wifi() {
-        return dashboard(state);
-    }
+fn setup_page(_state: &AppState) -> String {
     SETUP_HTML.to_string()
 }
 
