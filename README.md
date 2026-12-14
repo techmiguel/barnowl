@@ -314,7 +314,7 @@ against an Internet-connected network, and the three-week autonomy measurement.
 ## 10. Layout
 
 ```
-core/                 pure logic, no hardware (53 tests)
+core/                 pure logic, no hardware (54 tests)
   aht20.rs            AHT20 decoding + CRC
   bme280.rs           BME280/BMP280 compensation
   alerts.rs           rules, hysteresis, priority
@@ -369,5 +369,6 @@ PINOUT.md             wiring
 ## License
 
 MIT OR Apache-2.0. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+
 
 
