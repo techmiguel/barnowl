@@ -122,38 +122,52 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
   The devkit's AMS1117 quiescent current ruins autonomy; for three weeks use a
   bare module or an HT7333/DC-DC with enable.
 
-### Ideaspark on-board battery connector
+### Ideaspark on-board battery connector (revision dependent)
 
-Some Ideaspark units have a 2-pin battery connector on the underside. On this
-board version it is **not a charger**: there is no TP4056/DW01 on the PCB, and
-the connector input appears to go through a diode into the 5 V/AMS1117 path.
-Community reports for this exact board say a fully charged 3.7 V Li-ion cell is
-not enough to boot it; it needs roughly 4.6 V at the input.
+Ideaspark shipped more than one revision of this board, and the battery
+connector is not identical across them:
 
-Before connecting a cell, measure with a multimeter:
+- The older SSD1306 board documented by the community has a 2-pin connector on
+  the underside, **no charger IC**, and a diode into the 5 V/AMS1117 path. That
+  version needs roughly 4.6 V at the input; a fully charged 3.7 V cell is not
+  enough to boot it.
+- Newer listings and manuals describe a 1.25 mm JST for a 3.7 V LiPo and
+  charging through the micro-USB port. If your manual says this, treat that as
+  the starting point, but verify it on the PCB before trusting a cell.
+
+Before connecting or charging a cell, check your exact revision:
 
 1. USB unplugged: check continuity from each battery pin to GND, 3V3 and VIN.
 2. USB plugged in: measure the battery-pin voltage. ~5 V means it is tied to the
    5 V rail (a 3.7 V cell will not work); ~3.3 V means it is tied to the 3.3 V
    rail (a 4.2 V cell would overvoltage it); 0 V means it is floating or
    switched.
-3. Look for a 6-pin `TP4056`/`DW01` near the USB connector. If absent, there is
-   no charging or protection on board.
+3. Look for a `TP4056`/`DW01` (or a similar charger/protection IC) near the USB
+   connector. If absent, there is no charging or protection on board.
+4. Check the JST polarity against the PCB silkscreen; do not rely on wire colour.
 
-A safe battery build for this station is therefore external:
+If your revision has the charger, a protected 3.7 V LiPo can be connected to the
+JST, but the board still has no battery-sense divider unless you add one:
+
+```
+LiPo 3.7 V ── JST (board charger) ── 100k/100k ── GPIO34
+                                   └── 100nF to GND
+```
+
+Without that divider the firmware reports `battery.present: false`. Do not feed
+the cell directly into 3V3 without checking the board's regulator: some devkits
+do not tolerate 4.2 V on that rail. The OLED is turned off by software before
+sleeping; its charge pump does not stay on.
+
+If your revision has no charger, use an external build:
 
 ```
 LiPo 3.7 V ── TP4056 (charge + protection) ── HT7333 (3.3 V, low Iq) ── 3V3
                                    └── 100k/100k divider ── GPIO34
 ```
 
-or, if the board must be fed at 5 V, a boost converter after the TP4056. Both
-require wiring around the on-board connector; neither is a drop-in battery
-integration. See the README power section for the autonomy consequences.
-- Do not feed the cell directly into 3V3 without checking the board's regulator:
-  some devkits do not tolerate 4.2 V on that rail.
-- The OLED is turned off by software before sleeping; its charge pump does not
-  stay on.
+or, if the board must be fed at 5 V, a boost converter after the TP4056. See the
+README power section for the autonomy consequences.
 
 ### UART
 

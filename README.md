@@ -22,7 +22,7 @@ host tests for the pure decision logic.
 | Sensor | AHT20 + BMP280 4-pin breakout (VDD, GND, SDA, SCL) |
 | AHT20 | `0x38`, temperature ±0.3 °C, relative humidity ±2 %RH |
 | BMP280 | `0x76` (SDO to GND) or `0x77` (SDO to VDD), pressure ±1 hPa |
-| Power | 3.7 V Li-ion/LiPo cell + TP4056 charger; the on-board Ideaspark battery connector is not a charger and is not a drop-in 3.7 V input (see [PINOUT.md](PINOUT.md#ideaspark-on-board-battery-connector)) |
+| Power | 3.7 V Li-ion/LiPo cell + TP4056 charger; the on-board Ideaspark battery connector varies by revision — newer manuals include USB charging, older boards need an external charger and regulator (see [PINOUT.md](PINOUT.md#ideaspark-on-board-battery-connector-revision-dependent)) |
 | Button | Optional on GPIO33 (not used by firmware 0.1) |
 | Serial | UART0, 115200 baud, GPIO1 TX / GPIO3 RX |
 
