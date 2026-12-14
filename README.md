@@ -46,6 +46,9 @@ Full pinout: **[PINOUT.md](PINOUT.md)**.
 - Optional DHT11 humidity backup on GPIO4: if the AHT20 humidity is absent or
   saturated, the DHT11 supplies humidity (and temperature when the AHT20 is
   missing). A healthy AHT20 remains the primary sensor.
+- Once associated, the OLED header shows the station's IPv4 address in place of
+  the identity block (in AP mode it shows `AP 192.168.4.1`), so the station can
+  be found on the LAN without a serial console.
 - When something is happening, the bottom strip of the display becomes an
   inverted banner with the alert **before** any number.
 - Four alerts, each with an explicit, auditable condition:

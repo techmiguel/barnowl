@@ -481,6 +481,7 @@ async fn main(spawner: Spawner) -> ! {
             alerts,
             mode,
             net: net_state,
+            ip,
         };
         display::render(&mut fb, &ui, &history);
         let _ = display.flush(&mut i2c, &fb);

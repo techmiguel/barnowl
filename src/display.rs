@@ -10,6 +10,7 @@
 //! in that same strip.
 
 use core::fmt::Write;
+use core::net::Ipv4Addr;
 
 use barnowl_core::alerts::Alerts;
 use barnowl_core::battery::PowerMode;
@@ -19,7 +20,7 @@ use barnowl_core::trend::Trend;
 use embedded_graphics::{
     mono_font::{
         MonoTextStyle, MonoTextStyleBuilder,
-        ascii::{FONT_6X10, FONT_10X20},
+        ascii::{FONT_5X7, FONT_6X10, FONT_10X20},
     },
     pixelcolor::BinaryColor,
     prelude::*,
@@ -70,6 +71,7 @@ pub struct UiData {
     pub alerts: Alerts,
     pub mode: PowerMode,
     pub net: NetState,
+    pub ip: Option<Ipv4Addr>,
 }
 
 /// 1 bit per pixel, laid out exactly like the SSD1306 GDDRAM: eight pages of
@@ -269,32 +271,62 @@ fn text_style_inverted(
 pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
     fb.clear();
 
-    // Header: identity, network, power mode, clock.
-    draw(fb, "BARNOWL", 0, 2, &FONT_6X10);
-    draw(fb, ui.net.label(), 44, 2, &FONT_6X10);
-    if ui.mode != PowerMode::Normal {
-        draw(
-            fb,
-            if ui.mode == PowerMode::Eco {
-                "ECO"
-            } else {
-                "SOS"
-            },
-            70,
-            2,
-            &FONT_6X10,
-        );
-    }
+    // Header: identity/network/power mode/clock. Once an IP is available it
+    // replaces the identity block so the address is visible on the main screen
+    // (AP displays "AP 192.168.4.1").
     let mut clock = StrBuf::<8>::new();
     if ui.time_known && ui.now > 0 {
         let _ = bfmt::fmt_hhmm(&mut clock, ui.now, ui.tz_offset_min);
     } else {
         let _ = clock.write_str("--:--");
     }
-    if ui.time_known && !ui.time_synced {
-        draw(fb, "~", 90, 2, &FONT_6X10);
+
+    let mut ip_text = StrBuf::<24>::new();
+    let ip_visible = match (ui.ip, ui.net) {
+        (Some(ip), NetState::Online) => write!(ip_text, "{}", ip).is_ok(),
+        (Some(ip), NetState::AccessPoint) => write!(ip_text, "AP {}", ip).is_ok(),
+        _ => false,
+    };
+    if ip_visible {
+        draw(fb, ip_text.as_str(), 0, 2, &FONT_5X7);
+        if ui.mode != PowerMode::Normal {
+            draw(
+                fb,
+                if ui.mode == PowerMode::Eco {
+                    "ECO"
+                } else {
+                    "SOS"
+                },
+                76,
+                2,
+                &FONT_6X10,
+            );
+        }
+        if ui.time_known && !ui.time_synced {
+            draw(fb, "~", 94, 2, &FONT_5X7);
+        }
+        draw(fb, clock.as_str(), 100, 2, &FONT_5X7);
+    } else {
+        draw(fb, "BARNOWL", 0, 2, &FONT_6X10);
+        draw(fb, ui.net.label(), 44, 2, &FONT_6X10);
+        if ui.mode != PowerMode::Normal {
+            draw(
+                fb,
+                if ui.mode == PowerMode::Eco {
+                    "ECO"
+                } else {
+                    "SOS"
+                },
+                70,
+                2,
+                &FONT_6X10,
+            );
+        }
+        if ui.time_known && !ui.time_synced {
+            draw(fb, "~", 90, 2, &FONT_6X10);
+        }
+        draw(fb, clock.as_str(), 96, 2, &FONT_6X10);
     }
-    draw(fb, clock.as_str(), 96, 2, &FONT_6X10);
 
     // Temperature: the biggest number on the screen.
     let mut temp = StrBuf::<12>::new();
