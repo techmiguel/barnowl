@@ -18,6 +18,8 @@ use barnowl_core::bme280::{
 };
 use embedded_hal::i2c::I2c;
 
+use crate::dht11::Dht11;
+
 const AHT20_ADDRESS: u8 = aht20::ADDRESS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,10 +81,11 @@ pub struct Sensor {
     bme280: Option<Bme280>,
     bmp280: Option<Bmp280>,
     aht20: Option<Aht20>,
+    dht11: Option<Dht11>,
 }
 
 impl Sensor {
-    pub fn probe<I: I2c>(i2c: &mut I) -> SensorState {
+    pub fn probe<I: I2c>(i2c: &mut I, dht11_pin: Dht11) -> SensorState {
         // Prefer a single BME280 if present: it is one fewer device and one
         // fewer bus transaction.
         if let Some(bme280) = Bme280::probe(i2c) {
@@ -90,23 +93,20 @@ impl Sensor {
                 bme280: Some(bme280),
                 bmp280: None,
                 aht20: None,
+                dht11: None,
             });
         }
 
         let bmp280 = Bmp280::probe(i2c);
         let aht20 = Aht20::probe(i2c).ok();
-        let missing = match (aht20.is_some(), bmp280.is_some()) {
-            (true, true) => Missing::None,
-            (true, false) => Missing::Pressure,
-            (false, true) => Missing::Humidity,
-            (false, false) => Missing::HumidityAndPressure,
-        };
+        let dht11 = dht11_pin.probe();
         let sensor = Sensor {
             bme280: None,
             bmp280,
             aht20,
+            dht11,
         };
-        match missing {
+        match sensor.missing() {
             Missing::None => SensorState::Ready(sensor),
             Missing::HumidityAndPressure => SensorState::Missing,
             other => SensorState::Partial(sensor, other),
@@ -114,7 +114,12 @@ impl Sensor {
     }
 
     pub fn missing(&self) -> Missing {
-        match (self.aht20.is_some(), self.bmp280.is_some()) {
+        if self.bme280.is_some() {
+            return Missing::None;
+        }
+        let humidity = self.aht20.is_some() || self.dht11.is_some();
+        let pressure = self.bmp280.is_some();
+        match (humidity, pressure) {
             (true, true) => Missing::None,
             (true, false) => Missing::Pressure,
             (false, true) => Missing::Humidity,
@@ -135,12 +140,36 @@ impl Sensor {
         }
 
         let mut reading = Reading::default();
+        let mut aht_humidity = None;
         if let Some(aht20) = self.aht20.as_mut() {
             if let Some(value) = aht20.read(i2c) {
                 reading.temp_c = Some(value.temp_c);
-                reading.rh_pct = Some(value.rh_pct);
+                aht_humidity = Some(value.rh_pct);
             }
         }
+
+        // A DHT11, when fitted, is the humidity backup: it takes over when the
+        // AHT20 is absent or its humidity channel is saturated, and it is a
+        // temperature fallback when the AHT20 is missing. A healthy AHT20
+        // remains the primary humidity sensor because it is more accurate.
+        let mut dht_humidity = None;
+        let mut dht_temperature = None;
+        if let Some(dht11) = self.dht11.as_mut() {
+            if let Some(value) = dht11.read() {
+                dht_temperature = Some(value.temp_c);
+                dht_humidity = Some(value.rh_pct);
+            }
+        }
+        reading.rh_pct = match (aht_humidity, dht_humidity) {
+            (Some(aht), Some(dht)) if aht >= 99.0 => Some(dht),
+            (Some(aht), _) => Some(aht),
+            (None, Some(dht)) => Some(dht),
+            (None, None) => None,
+        };
+        if reading.temp_c.is_none() {
+            reading.temp_c = dht_temperature;
+        }
+
         if let Some(bmp280) = self.bmp280.as_mut() {
             if let Some((temperature, pressure)) = bmp280.read(i2c) {
                 reading.pressure_hpa = Some(pressure);

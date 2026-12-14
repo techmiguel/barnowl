@@ -15,6 +15,7 @@
 extern crate alloc;
 
 mod board;
+mod dht11;
 mod display;
 mod net;
 mod pending;
@@ -39,6 +40,7 @@ use esp_backtrace as _;
 use esp_hal::analog::adc::{Adc, AdcConfig, Attenuation};
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
+use esp_hal::gpio::Flex;
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::rng::Rng;
 use esp_hal::rtc_cntl::{Rtc, sleep::TimerWakeupSource};
@@ -49,6 +51,7 @@ use esp_wifi::wifi::{WifiApDevice, WifiStaDevice};
 use fugit::RateExtU32;
 use heapless::String as HString;
 
+use dht11::Dht11;
 use display::{Display, FrameBuffer, NetState, UiData};
 use net::AppState;
 use sensor::{Sensor, SensorState};
@@ -163,7 +166,8 @@ async fn main(spawner: Spawner) -> ! {
         Err(_) => println!("display: no SSD1306 at 0x3C"),
     }
 
-    let (mut sensor, sensor_missing) = match Sensor::probe(&mut i2c) {
+    let dht11 = Dht11::new(Flex::new(peripherals.GPIO4));
+    let (mut sensor, sensor_missing) = match Sensor::probe(&mut i2c, dht11) {
         SensorState::Ready(sensor) => {
             println!("sensor: ready");
             (Some(sensor), sensor::Missing::None)
@@ -173,7 +177,7 @@ async fn main(spawner: Spawner) -> ! {
             (Some(sensor), missing)
         }
         SensorState::Missing => {
-            println!("sensor: no AHT20 (0x38) and no BMP280/BME280 (0x76/0x77)");
+            println!("sensor: no AHT20, BMP280/BME280 or DHT11");
             (None, sensor::Missing::HumidityAndPressure)
         }
     };

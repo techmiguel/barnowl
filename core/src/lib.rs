@@ -19,6 +19,7 @@ pub mod alerts;
 pub mod battery;
 pub mod bme280;
 pub mod config;
+pub mod dht11;
 pub mod fmt;
 pub mod history;
 pub mod sample;

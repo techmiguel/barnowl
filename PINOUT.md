@@ -13,6 +13,7 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
 | OLED SSD1306 | — | I2C `0x3C` | Integrated; reset tied to EN on most boards |
 | AHT20 | — | I2C `0x38` | VDD 3.3 V, GND, SDA, SCL |
 | BMP280 | — | I2C `0x76` / `0x77` | SDO to GND = `0x76`; SDO to VDD = `0x77` |
+| DHT11 DATA | **GPIO4** | input/output, 3.3 V logic | VCC 3.3 V, GND, DATA; 4.7–10 kΩ pull-up to 3V3 if the module has none |
 | Sensor power | **3V3** | 3.3 V | Do not power the breakout from 5 V |
 | Ground | **GND** | 0 V | Common ground with the board |
 | Battery voltage | **GPIO34** | ADC1_CH6, input only | 100 kΩ / 100 kΩ divider + 100 nF to GND |
@@ -38,6 +39,13 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
    │ SCL  ●───┼─────┤  GPIO22                     │
    └──────────┘     │                             │
                     │  OLED SSD1306 0x3C (same I2C)
+                    │                             │
+   DHT11 (optional) │                             │
+   ┌──────────┐     │                             │
+   │ VCC  ●───┼─────┤  3V3                        │
+   │ DATA ●───┼─────┤  GPIO4                      │
+   │ GND  ●───┼─────┤  GND                        │
+   └──────────┘     │  (4.7k–10k DATA→3V3 if needed)
                     │                             │
    LiPo cell        │                             │
    ┌──────────┐     │                             │
@@ -92,6 +100,33 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
   the missing value.
 - The firmware also accepts a BME280 at `0x76`/`0x77` if an all-in-one sensor is
   used instead of the combo; in that case it uses its humidity channel.
+
+### DHT11 (optional humidity backup)
+
+| DHT11 pin | Connect to |
+|---|---|
+| VCC (or +) | 3V3 |
+| DATA (or OUT/S) | GPIO4 |
+| GND (or −) | GND |
+| NC on 4-pin bare sensors | leave unconnected |
+
+- Use **3.3 V**, not 5 V. A 5 V supply also pulls DATA to 5 V, which is above
+  the ESP32's 3.3 V limit.
+- Most 3-pin DHT11 modules already have a 10 kΩ pull-up. If you have a bare
+  sensor or a module without one, add **4.7–10 kΩ from DATA to 3V3**.
+- The DHT11 is read on GPIO4 with a 20 ms low start pulse and microsecond
+  timing. The firmware enforces its **1 s minimum interval** and keeps a cached
+  reading for the boot/measurement sequence.
+- Firmware priority: a healthy AHT20 is still the primary humidity sensor
+  (better accuracy). If the AHT20 humidity is missing or reports ≥99 % (the
+  saturated failure seen on the first prototype), the DHT11 takes over. If the
+  AHT20 is absent, the DHT11 supplies both temperature and humidity; the AHT20
+  remains the preferred thermometer whenever it is present.
+- DHT11 accuracy is modest (typically ±2 °C, ±5 %RH); it is a backup for
+  humidity, not a replacement for the AHT20 temperature channel.
+- Keep DATA wires short; the DHT11 is sensitive to cable capacitance. If it
+  fails at boot, check the pull-up and 3.3 V supply and reset the board so the
+  probe runs again.
 
 ### Battery measurement
 
@@ -180,6 +215,7 @@ README power section for the autonomy consequences.
 
 ```
 AHT20+BMP280: VDD→3V3, GND→GND, SDA→GPIO21, SCL→GPIO22
+DHT11:        VCC→3V3, DATA→GPIO4, GND→GND (pull-up 4.7k–10k DATA→3V3)
 Battery:      VBAT→100k→GPIO34→100k→GND, 100nF GPIO34→GND
 Button:       GPIO33→GND (optional, reserved)
 OLED:         integrated, 0x3C, SDA=21, SCL=22

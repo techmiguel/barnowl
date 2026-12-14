@@ -22,6 +22,7 @@ host tests for the pure decision logic.
 | Sensor | AHT20 + BMP280 4-pin breakout (VDD, GND, SDA, SCL) |
 | AHT20 | `0x38`, temperature ±0.3 °C, relative humidity ±2 %RH |
 | BMP280 | `0x76` (SDO to GND) or `0x77` (SDO to VDD), pressure ±1 hPa |
+| DHT11 (optional) | Humidity backup on GPIO4, 3.3 V logic, ±5 %RH / ±2 °C; used when the AHT20 humidity is missing or saturated |
 | Power | 3.7 V Li-ion/LiPo cell + TP4056 charger; the on-board Ideaspark battery connector varies by revision — newer manuals include USB charging, older boards need an external charger and regulator (see [PINOUT.md](PINOUT.md#ideaspark-on-board-battery-connector-revision-dependent)) |
 | Button | Optional on GPIO33 (not used by firmware 0.1) |
 | Serial | UART0, 115200 baud, GPIO1 TX / GPIO3 RX |
@@ -42,6 +43,9 @@ Full pinout: **[PINOUT.md](PINOUT.md)**.
   configurable (300 s by default) and the cost of each wake is declared.
 - Shows the three values, their trend (rising/falling/stable), the battery state
   with estimated days left, and a pressure sparkline for the last few hours.
+- Optional DHT11 humidity backup on GPIO4: if the AHT20 humidity is absent or
+  saturated, the DHT11 supplies humidity (and temperature when the AHT20 is
+  missing). A healthy AHT20 remains the primary sensor.
 - When something is happening, the bottom strip of the display becomes an
   inverted banner with the alert **before** any number.
 - Four alerts, each with an explicit, auditable condition:
@@ -290,10 +294,10 @@ Pure logic (host, no hardware):
 cargo +stable-x86_64-pc-windows-msvc test -p barnowl-core --target x86_64-pc-windows-msvc
 ```
 
-54 tests cover: CRC and sample packing, history ring, windows and coverage,
+58 tests cover: CRC and sample packing, history ring, windows and coverage,
 trends, Li-ion curve, autonomy, thresholds and hysteresis for all four alerts,
 BME280 compensation against the datasheet example, AHT20 (20-bit values + CRC),
-date/time formatting, and configuration serialization.
+DHT11 checksum/decoding, date/time formatting, and configuration serialization.
 
 On hardware (ESP32 rev1 board, no sensor and no cell):
 
@@ -314,9 +318,10 @@ against an Internet-connected network, and the three-week autonomy measurement.
 ## 10. Layout
 
 ```
-core/                 pure logic, no hardware (54 tests)
+core/                 pure logic, no hardware (58 tests)
   aht20.rs            AHT20 decoding + CRC
   bme280.rs           BME280/BMP280 compensation
+  dht11.rs            DHT11 checksum + integer/tenths decoding
   alerts.rs           rules, hysteresis, priority
   battery.rs          Li-ion curve, modes, autonomy
   config.rs           CRC-protected config/state
@@ -327,7 +332,8 @@ src/
   main.rs             one wake: measure, decide, persist, show, publish, sleep
   board.rs            pins and constants
   display.rs          SSD1306 + 128x64 layout
-  sensor.rs           AHT20 + BMP280 (BME280 fallback)
+  dht11.rs            DHT11 single-wire driver on GPIO4
+  sensor.rs           AHT20 + BMP280 (BME280/DHT11 fallbacks)
   storage.rs          flash journal and state
   net.rs              Wi-Fi, SNTP, HTTP, DHCP, provisioning
   pending.rs          RTC-staged config across a reset
