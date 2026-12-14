@@ -15,10 +15,12 @@ use esp_hal::time::{Instant, now};
 use esp_println::println;
 
 const MIN_INTERVAL_US: u64 = 1_000_000;
+const MAX_CACHE_US: u64 = 15 * 60 * 1_000_000;
 
 pub struct Dht11 {
     pin: Flex<'static>,
     last_attempt: Option<Instant>,
+    last_success: Option<Instant>,
     last_reading: Option<Reading>,
 }
 
@@ -28,6 +30,7 @@ impl Dht11 {
         Self {
             pin,
             last_attempt: None,
+            last_success: None,
             last_reading: None,
         }
     }
@@ -45,6 +48,7 @@ impl Dht11 {
                     value.temp_c, value.rh_pct
                 );
                 self.last_attempt = Some(now());
+                self.last_success = Some(now());
                 self.last_reading = Some(value);
                 Some(self)
             }
@@ -70,8 +74,24 @@ impl Dht11 {
         let value = self.read_once();
         if value.is_some() {
             self.last_reading = value;
+            self.last_success = Some(now());
+            return value;
         }
-        value
+
+        // A single-wire read can be lost when Wi-Fi interrupts arrive at the
+        // wrong microsecond. Keep the last good DHT11 value for a few minutes
+        // instead of immediately falling back to a known-saturated AHT20
+        // humidity channel; a disconnected sensor is eventually dropped.
+        if let (Some(last), Some(cached)) = (self.last_success, self.last_reading) {
+            let fresh = now()
+                .checked_duration_since(last)
+                .map(|elapsed| elapsed.ticks() < MAX_CACHE_US)
+                .unwrap_or(false);
+            if fresh {
+                return Some(cached);
+            }
+        }
+        None
     }
 
     fn read_once(&mut self) -> Option<Reading> {
@@ -97,18 +117,17 @@ impl Dht11 {
         wait_level(&self.pin, false, 200)?;
 
         let mut bytes = [0u8; 5];
+        let delay = Delay::new();
         for bit in 0..40usize {
             // Every slot starts with a 50 us low, then the high pulse encodes
-            // the bit. Measure the high pulse; 26-28 us is 0, 70 us is 1.
+            // the bit. Sample 35 us into the high pulse: a 0 already ended
+            // (26-28 us), a 1 is still high (70 us). This is more tolerant of
+            // the microsecond timer's call overhead than measuring both edges.
             wait_level(&self.pin, true, 150)?;
-            let rising = now();
-            wait_level(&self.pin, false, 200)?;
-            let high_us = now()
-                .checked_duration_since(rising)
-                .map(|elapsed| elapsed.ticks())
-                .unwrap_or(0);
-            if high_us > 50 {
+            delay.delay_micros(35);
+            if self.pin.is_high() {
                 bytes[bit / 8] |= 1 << (7 - (bit % 8));
+                wait_level(&self.pin, false, 200)?;
             }
         }
         core_dht11::decode(&bytes)
