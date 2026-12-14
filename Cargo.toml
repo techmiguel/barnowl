@@ -1,0 +1,87 @@
+[workspace]
+members = ["core"]
+resolver = "2"
+
+[package]
+edition      = "2024"
+name         = "barnowl"
+rust-version = "1.95"
+version      = "0.1.0"
+
+[[bin]]
+name = "barnowl"
+path = "./src/main.rs"
+
+[dependencies]
+barnowl-core = { path = "core" }
+embedded-graphics = "0.8"
+embedded-hal      = "1.0"
+nb                = "1.1"
+fugit             = "0.3.7"
+
+# esp-hal 0.23 is the last line that supports ESP32 silicon older than v3.0.
+# This board is an ESP32-D0WD v1.0; esp-hal 1.x refuses to run on it.
+esp-hal         = { version = "0.23.1", features = ["esp32", "unstable", "log"] }
+esp-hal-embassy = { version = "0.6.0", features = ["esp32", "log"] }
+esp-wifi        = { version = "0.12.0", features = ["esp32", "wifi", "log", "esp-alloc"] }
+esp-alloc       = "0.6.0"
+esp-storage      = { version = "0.6.0", features = ["esp32", "bytewise-read"] }
+embedded-storage = "0.3.1"
+esp-backtrace   = { version = "0.15.1", features = ["esp32", "panic-handler", "println"] }
+esp-println     = { version = "0.13.1", features = ["esp32", "log"] }
+log             = "0.4.27"
+
+embassy-executor = { version = "0.7.0", features = ["log", "task-arena-size-32768"] }
+embassy-time     = { version = "0.4.0", features = ["log"] }
+embassy-sync     = "0.6.2"
+embassy-net      = { version = "0.6.0", features = [
+  "dhcpv4",
+  "dns",
+  "medium-ethernet",
+  "tcp",
+  "udp",
+] }
+smoltcp = { version = "0.12.0", default-features = false, features = [
+  "medium-ethernet",
+  "proto-dhcpv4",
+  "proto-dns",
+  "proto-ipv4",
+  "socket-dns",
+  "socket-tcp",
+  "socket-udp",
+] }
+
+critical-section = "1.2.0"
+edge-dhcp        = "0.5.0"
+edge-nal         = "0.5.0"
+edge-nal-embassy = "0.5.0"
+heapless          = "0.8.0"
+embedded-io-async = "0.6.1"
+static_cell      = "2.1.1"
+chrono           = { version = "0.4.39", default-features = false }
+
+# For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
+[profile.dev]
+# The default debug profile is too slow and too big for resource-constrained devices.
+# Always build with some optimizations enabled.
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1     # LLVM can perform better optimizations using a single thread
+debug         = 2     # prefer slower builds but better debugging experience
+lto           = 'fat'
+opt-level     = 's'
+
+
+# esp-storage's ESP32 flash routines must be optimized (its build script checks
+# OPT_LEVEL). Keep the rest of the firmware small.
+[profile.dev.package.esp-storage]
+opt-level = 2
+
+[profile.release.package.esp-storage]
+opt-level = 2
+
+
+
+
+

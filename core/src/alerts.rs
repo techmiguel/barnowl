@@ -1,0 +1,427 @@
+//! The four alerts, their exact conditions, and the hysteresis around them.
+//!
+//! Every alert is decided on-chip from samples the station already measured.
+//! Each one has a written condition (served by the API and printed in the
+//! README), a message for the screen, and an onset time. There is no cloud,
+//! no forecast and no hidden smoothing: the same inputs always produce the
+//! same answer.
+
+use crate::battery::lipo_percent;
+use crate::history::History;
+
+pub const ALERT_RAIN: u8 = 0;
+pub const ALERT_MOLD: u8 = 1;
+pub const ALERT_COLD: u8 = 2;
+pub const ALERT_SELF: u8 = 3;
+pub const ALERT_COUNT: usize = 4;
+pub const ALERT_ALL: u8 = 0x0F;
+
+/// Static description of one alert. These strings are part of the contract:
+/// they are shown on the screen and in `/api/v1/now`.
+#[derive(Clone, Copy)]
+pub struct AlertInfo {
+    pub id: u8,
+    pub name: &'static str,
+    /// Short ASCII message that fits on the 128x64 OLED.
+    pub message: &'static str,
+    /// The condition, written so it can be argued with.
+    pub condition: &'static str,
+    /// Stable identifier for automations.
+    pub api: &'static str,
+}
+
+pub const ALERT_INFOS: [AlertInfo; ALERT_COUNT] = [
+    AlertInfo {
+        id: ALERT_RAIN,
+        name: "lluvia",
+        message: "LLUVIA PROBABLE",
+        condition: "presion cae >= 1.5 hPa en 3 h (ventana movil)",
+        api: "rain",
+    },
+    AlertInfo {
+        id: ALERT_MOLD,
+        name: "moho",
+        message: "RIESGO DE MOHO",
+        condition: "humedad media >= 70 % durante 6 h",
+        api: "mold",
+    },
+    AlertInfo {
+        id: ALERT_COLD,
+        name: "frio",
+        message: "FRIO EXTREMO",
+        condition: "temperatura <= 3.0 C; se retira a > 5.0 C",
+        api: "cold",
+    },
+    AlertInfo {
+        id: ALERT_SELF,
+        name: "estado",
+        message: "REVISAR ESTACION",
+        condition: "sensor sin respuesta o bateria <= 15 %",
+        api: "self",
+    },
+];
+
+pub fn info(id: u8) -> &'static AlertInfo {
+    &ALERT_INFOS[id as usize % ALERT_COUNT]
+}
+
+/// Active alerts plus the time each one started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Alerts {
+    bits: u8,
+    since: [u32; ALERT_COUNT],
+}
+
+impl Alerts {
+    pub const fn none() -> Self {
+        Self {
+            bits: 0,
+            since: [0; ALERT_COUNT],
+        }
+    }
+
+    pub const fn from_parts(bits: u8, since: [u32; ALERT_COUNT]) -> Self {
+        Self { bits, since }
+    }
+
+    pub const fn bits(&self) -> u8 {
+        self.bits
+    }
+
+    pub const fn since(&self, id: u8) -> u32 {
+        self.since[id as usize % ALERT_COUNT]
+    }
+
+    pub const fn is_active(&self, id: u8) -> bool {
+        self.bits & (1 << (id as usize % ALERT_COUNT)) != 0
+    }
+
+    pub const fn any(&self) -> bool {
+        self.bits != 0
+    }
+
+    pub const fn count(&self) -> u32 {
+        self.bits.count_ones()
+    }
+
+    pub fn set(&mut self, id: u8, since: u32) {
+        let index = id as usize % ALERT_COUNT;
+        self.bits |= 1 << index;
+        self.since[index] = since;
+    }
+
+    /// Highest-priority active alert: station health, cold, rain, mold.
+    pub fn primary(&self) -> Option<&'static AlertInfo> {
+        [ALERT_SELF, ALERT_COLD, ALERT_RAIN, ALERT_MOLD]
+            .into_iter()
+            .find(|id| self.is_active(*id))
+            .map(info)
+    }
+
+    /// All active alerts in priority order.
+    pub fn active(&self) -> impl Iterator<Item = &'static AlertInfo> + '_ {
+        [ALERT_SELF, ALERT_COLD, ALERT_RAIN, ALERT_MOLD]
+            .into_iter()
+            .filter(move |id| self.is_active(*id))
+            .map(info)
+    }
+}
+
+/// Thresholds, in the units the station actually compares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thresholds {
+    pub rain_drop_hpa: f32,
+    pub rain_clear_drop_hpa: f32,
+    pub rain_window_s: u32,
+    pub mold_rh: f32,
+    pub mold_clear_rh: f32,
+    pub mold_window_s: u32,
+    pub cold_c: f32,
+    pub cold_clear_c: f32,
+    pub low_battery_pct: u8,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            rain_drop_hpa: 1.5,
+            rain_clear_drop_hpa: 0.8,
+            rain_window_s: 3 * 3600,
+            mold_rh: 70.0,
+            mold_clear_rh: 65.0,
+            mold_window_s: 6 * 3600,
+            cold_c: 3.0,
+            cold_clear_c: 5.0,
+            low_battery_pct: 15,
+        }
+    }
+}
+
+pub struct Inputs<'a> {
+    pub history: &'a History,
+    pub now: u32,
+    pub sensor_ok: bool,
+    pub battery_percent: Option<u8>,
+    /// Previous alert state, used only for hysteresis and onset retention.
+    pub previous: Alerts,
+    pub thresholds: Thresholds,
+}
+
+/// Evaluate all four alerts from history plus the current sensor/battery state.
+pub fn evaluate(input: &Inputs<'_>) -> Alerts {
+    let mut result = Alerts::none();
+    let th = &input.thresholds;
+    let history = input.history;
+
+    // Rain: the pressure drop over a moving three hour window.
+    if let Some(drop) = history.pressure_drop(input.now, th.rain_window_s) {
+        let threshold = if input.previous.is_active(ALERT_RAIN) {
+            th.rain_clear_drop_hpa
+        } else {
+            th.rain_drop_hpa
+        };
+        if drop >= threshold {
+            let since = if input.previous.is_active(ALERT_RAIN) {
+                input.previous.since(ALERT_RAIN)
+            } else {
+                clamp_since(history, input.now, th.rain_window_s)
+            };
+            result.set(ALERT_RAIN, since);
+        }
+    }
+
+    // Mold: mean humidity over six hours, with a lower clear threshold.
+    if let Some(mean_rh) = history.mean_rh(input.now, th.mold_window_s) {
+        let threshold = if input.previous.is_active(ALERT_MOLD) {
+            th.mold_clear_rh
+        } else {
+            th.mold_rh
+        };
+        if mean_rh >= threshold {
+            let since = if input.previous.is_active(ALERT_MOLD) {
+                input.previous.since(ALERT_MOLD)
+            } else {
+                clamp_since(history, input.now, th.mold_window_s)
+            };
+            result.set(ALERT_MOLD, since);
+        }
+    }
+
+    // Cold: current temperature, with a five degree release so the banner does
+    // not chatter around three degrees.
+    if input.sensor_ok
+        && let Some(latest) = history.latest()
+    {
+        let temp = latest.temp_c();
+        let active = if input.previous.is_active(ALERT_COLD) {
+            temp <= th.cold_clear_c
+        } else {
+            temp <= th.cold_c
+        };
+        if active {
+            let since = if input.previous.is_active(ALERT_COLD) {
+                input.previous.since(ALERT_COLD)
+            } else {
+                history
+                    .run_start_while(|sample| sample.sensor_ok() && sample.temp_c() <= th.cold_c)
+                    .unwrap_or(input.now)
+            };
+            result.set(ALERT_COLD, since);
+        }
+    }
+
+    // The station's own health: a dead sensor or a battery in its last stretch.
+    let low_battery = input
+        .battery_percent
+        .is_some_and(|pct| pct <= th.low_battery_pct);
+    if !input.sensor_ok || low_battery {
+        let onset = if input.previous.is_active(ALERT_SELF) {
+            input.previous.since(ALERT_SELF)
+        } else if !input.sensor_ok {
+            history
+                .run_start_while(|sample| !sample.sensor_ok())
+                .unwrap_or(input.now)
+        } else {
+            history
+                .run_start_while(|sample| {
+                    sample.battery_present()
+                        && lipo_percent(sample.battery_mv) <= th.low_battery_pct
+                })
+                .unwrap_or(input.now)
+        };
+        result.set(ALERT_SELF, onset);
+    }
+
+    result
+}
+
+fn clamp_since(history: &History, now: u32, window_s: u32) -> u32 {
+    let cutoff = now.saturating_sub(window_s);
+    history
+        .oldest()
+        .map(|sample| sample.ts.max(cutoff))
+        .filter(|ts| *ts != 0)
+        .unwrap_or(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::vec::Vec;
+
+    use super::*;
+    use crate::sample::{FLAG_BATTERY_PRESENT, FLAG_SENSOR_OK, Sample};
+
+    fn sample(ts: u32, temp: f32, rh: f32, press: f32, mv: u16) -> Sample {
+        Sample::new(
+            ts,
+            (temp * 100.0) as i16,
+            (rh * 100.0) as u16,
+            (press * 100.0) as u32,
+            mv,
+            FLAG_SENSOR_OK | FLAG_BATTERY_PRESENT,
+        )
+    }
+
+    fn history(points: &[(u32, f32, f32, f32, u16)]) -> History {
+        let mut h = History::new();
+        for (ts, t, rh, p, mv) in points {
+            h.push(sample(*ts, *t, *rh, *p, *mv));
+        }
+        h
+    }
+
+    fn inputs<'a>(history: &'a History, now: u32, previous: Alerts) -> Inputs<'a> {
+        Inputs {
+            history,
+            now,
+            sensor_ok: true,
+            battery_percent: Some(80),
+            previous,
+            thresholds: Thresholds::default(),
+        }
+    }
+
+    #[test]
+    fn rain_needs_a_sustained_three_hour_drop() {
+        let mut points = Vec::new();
+        for i in 0..13 {
+            points.push((
+                1_000_000 + i * 900,
+                20.0,
+                50.0,
+                1013.0 - i as f32 * 0.2,
+                4000,
+            ));
+        }
+        let h = history(&points);
+        let alerts = evaluate(&inputs(&h, 1_000_000 + 12 * 900, Alerts::none()));
+        assert!(alerts.is_active(ALERT_RAIN));
+        assert_eq!(alerts.since(ALERT_RAIN), 1_000_000);
+    }
+
+    #[test]
+    fn stable_pressure_does_not_trigger_rain() {
+        let mut points = Vec::new();
+        for i in 0..13 {
+            points.push((
+                1_000_000 + i * 900,
+                20.0,
+                50.0,
+                1013.0 + (i % 2) as f32 * 0.05,
+                4000,
+            ));
+        }
+        let h = history(&points);
+        let alerts = evaluate(&inputs(&h, 1_000_000 + 12 * 900, Alerts::none()));
+        assert!(!alerts.is_active(ALERT_RAIN));
+    }
+
+    #[test]
+    fn rain_hysteresis_keeps_the_banner_after_the_drop_slows() {
+        let mut previous = Alerts::none();
+        previous.set(ALERT_RAIN, 900);
+        let mut points = Vec::new();
+        for i in 0..13 {
+            points.push((
+                1_000_000 + i * 900,
+                20.0,
+                50.0,
+                1013.0 - i as f32 * 0.07,
+                4000,
+            ));
+        }
+        let h = history(&points);
+        // Drop is 0.84 hPa: above the 0.8 clear threshold, below activation.
+        let alerts = evaluate(&inputs(&h, 1_000_000 + 12 * 900, previous));
+        assert!(alerts.is_active(ALERT_RAIN));
+        assert_eq!(alerts.since(ALERT_RAIN), 900);
+    }
+
+    #[test]
+    fn mold_needs_six_hours_of_high_humidity() {
+        let mut points = Vec::new();
+        for i in 0..13 {
+            points.push((1_000_000 + i * 1800, 20.0, 75.0, 1013.0, 4000));
+        }
+        let h = history(&points);
+        let alerts = evaluate(&inputs(&h, 1_000_000 + 12 * 1800, Alerts::none()));
+        assert!(alerts.is_active(ALERT_MOLD));
+    }
+
+    #[test]
+    fn dry_air_does_not_trigger_mold() {
+        let mut points = Vec::new();
+        for i in 0..13 {
+            points.push((1_000_000 + i * 1800, 20.0, 55.0, 1013.0, 4000));
+        }
+        let h = history(&points);
+        let alerts = evaluate(&inputs(&h, 1_000_000 + 12 * 1800, Alerts::none()));
+        assert!(!alerts.is_active(ALERT_MOLD));
+    }
+
+    #[test]
+    fn cold_uses_a_five_degree_release() {
+        let h = history(&[(1_000_000, 2.0, 50.0, 1013.0, 4000)]);
+        let active = evaluate(&inputs(&h, 1_000_000, Alerts::none()));
+        assert!(active.is_active(ALERT_COLD));
+
+        let mut previous = Alerts::none();
+        previous.set(ALERT_COLD, 999);
+        let h = history(&[(1_000_000, 4.5, 50.0, 1013.0, 4000)]);
+        let held = evaluate(&inputs(&h, 1_000_000, previous));
+        assert!(held.is_active(ALERT_COLD));
+
+        let h = history(&[(1_000_000, 6.0, 50.0, 1013.0, 4000)]);
+        let cleared = evaluate(&inputs(&h, 1_000_000, previous));
+        assert!(!cleared.is_active(ALERT_COLD));
+    }
+
+    #[test]
+    fn dead_sensor_is_a_self_alert() {
+        let h = history(&[(1_000_000, 20.0, 50.0, 1013.0, 4000)]);
+        let mut input = inputs(&h, 1_000_000, Alerts::none());
+        input.sensor_ok = false;
+        let alerts = evaluate(&input);
+        assert!(alerts.is_active(ALERT_SELF));
+    }
+
+    #[test]
+    fn low_battery_is_a_self_alert() {
+        let h = history(&[(1_000_000, 20.0, 50.0, 1013.0, 3450)]);
+        let mut input = inputs(&h, 1_000_000, Alerts::none());
+        input.battery_percent = Some(5);
+        let alerts = evaluate(&input);
+        assert!(alerts.is_active(ALERT_SELF));
+    }
+
+    #[test]
+    fn priority_puts_station_health_first() {
+        let mut alerts = Alerts::none();
+        alerts.set(ALERT_MOLD, 1);
+        alerts.set(ALERT_RAIN, 2);
+        alerts.set(ALERT_SELF, 3);
+        assert_eq!(alerts.primary().unwrap().id, ALERT_SELF);
+        let order: Vec<u8> = alerts.active().map(|a| a.id).collect();
+        assert_eq!(order, std::vec![ALERT_SELF, ALERT_RAIN, ALERT_MOLD]);
+    }
+}

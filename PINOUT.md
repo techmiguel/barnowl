@@ -1,0 +1,144 @@
+# Barnowl v1 pinout
+
+Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
+0.96" SSD1306 OLED. The firmware uses exactly these pins; the numbers live in
+`src/board.rs`.
+
+## Table
+
+| Function | ESP32 pin | Type | Notes |
+|---|---|---|---|
+| I2C SDA | **GPIO21** | bidirectional | Shared bus: OLED + AHT20 + BMP280 |
+| I2C SCL | **GPIO22** | output | 400 kHz in the firmware |
+| OLED SSD1306 | — | I2C `0x3C` | Integrated; reset tied to EN on most boards |
+| AHT20 | — | I2C `0x38` | VDD 3.3 V, GND, SDA, SCL |
+| BMP280 | — | I2C `0x76` / `0x77` | SDO to GND = `0x76`; SDO to VDD = `0x77` |
+| Sensor power | **3V3** | 3.3 V | Do not power the breakout from 5 V |
+| Ground | **GND** | 0 V | Common ground with the board |
+| Battery voltage | **GPIO34** | ADC1_CH6, input only | 100 kΩ / 100 kΩ divider + 100 nF to GND |
+| Button (reserved) | **GPIO33** | input, pull-up | To GND; not used by firmware 0.1 |
+| Status LED | **GPIO2** | output | On-board LED on many devkits; not used yet |
+| UART0 TX | **GPIO1** | output | Logs at 115200 |
+| UART0 RX | **GPIO3** | input | Free for a future bench command |
+| 5 V | **VIN/5V** | power | USB or boost from the cell |
+| 3.3 V | **3V3** | power | Board regulator output |
+
+## Diagram
+
+```
+                    ┌─────────────────────────────┐
+                    │        ESP32-D0WD           │
+                    │        (devkit + OLED)      │
+                    │                             │
+   AHT20+BMP280     │                             │
+   ┌──────────┐     │                             │
+   │ VDD  ●───┼─────┤  3V3                        │
+   │ GND  ●───┼─────┤  GND                        │
+   │ SDA  ●───┼─────┤  GPIO21                     │
+   │ SCL  ●───┼─────┤  GPIO22                     │
+   └──────────┘     │                             │
+                    │  OLED SSD1306 0x3C (same I2C)
+                    │                             │
+   LiPo cell        │                             │
+   ┌──────────┐     │                             │
+   │ + ●──────┼─────┤ 100k                        │
+   │          │     │   ├──── GPIO34 (ADC)        │
+   │          │     │ 100k                        │
+   │ - ●──────┼─────┤   ├──── GND                  │
+   └──────────┘     │   │ 100nF to GND            │
+                    │                             │
+   Optional button  │                             │
+   ┌────┐           │                             │
+   │ ●──┼───────────┤ GPIO33                      │
+   │ ●──┼───────────┤ GND                         │
+   └────┘           │                             │
+                    │  GPIO1 TX → USB serial      │
+                    │  GPIO3 RX                   │
+                    └─────────────────────────────┘
+```
+
+## Wiring notes
+
+### I2C bus
+
+- SDA = GPIO21, SCL = GPIO22, 3.3 V, GND.
+- The AHT20+BMP280 breakout and the OLED share the bus. Addresses do not
+  collide: `0x3C` (OLED), `0x38` (AHT20), `0x76`/`0x77` (BMP280).
+- If the breakout has no pull-ups, add **4.7 kΩ from SDA to 3V3** and
+  **4.7 kΩ from SCL to 3V3**. The integrated OLED usually has them; do not
+  duplicate them blindly.
+- The firmware scans the bus at boot and logs every address that answers. If it
+  does not see `0x3C`, the display stays blank but the station keeps measuring
+  and serving HTTP.
+- The AHT20 needs 80 ms per measurement and the BMP280 10 ms in forced mode.
+  The driver waits; nothing else to configure.
+
+### AHT20 + BMP280 sensor
+
+4-pin breakout:
+
+| Breakout pin | Connect to |
+|---|---|
+| VDD | 3V3 (3.3 V) |
+| GND | GND |
+| SDA | GPIO21 |
+| SCL | GPIO22 |
+
+- Do not power it from 5 V: both the AHT20 and BMP280 are 3.3 V parts.
+- The BMP280 on the breakout usually has SDO tied to GND (`0x76`). The firmware
+  probes both `0x76` and `0x77`, so either works.
+- If only one of the two chips responds, the station says so: the display shows
+  `--` for the missing channel and raises `REVISAR ESTACION`. It does not invent
+  the missing value.
+- The firmware also accepts a BME280 at `0x76`/`0x77` if an all-in-one sensor is
+  used instead of the combo; in that case it uses its humidity channel.
+
+### Battery measurement
+
+- Resistive divider: **100 kΩ** from `VBAT` to GPIO34, **100 kΩ** from GPIO34 to
+  GND.
+- Add **100 nF** from GPIO34 to GND to filter ADC noise.
+- With 4.2 V in the cell, GPIO34 sees 2.1 V; with 3.0 V it sees 1.5 V. That is
+  inside the 11 dB ADC range (≈3.1 V).
+- The divider draws ≈21 µA at 4.2 V. If that matters for three weeks, use
+  1 MΩ / 1 MΩ and a capacitor; the firmware does not change (it only declares
+  the error).
+- GPIO34 is **input only** and has no internal pull-up. Without a cell the pin
+  floats; the firmware treats a reading outside 2.5–4.4 V as "no battery".
+- The Li-ion curve in the firmware is approximate (±10 %). For a precise reading,
+  calibrate the 3.7 V point and document the result.
+
+### Button
+
+- GPIO33 to GND with the internal pull-up. It is reserved for "wake and stay
+  awake" in a future version; firmware 0.1 **does not** use it to wake.
+- Do not use GPIO0 (BOOT) as a wake button: if held during reset, the chip enters
+  download mode and the station does not start.
+
+### Power
+
+- USB: 5 V to VIN, like any devkit.
+- Cell: LiPo 3.7 V → TP4056 charger → **low-quiescent-current regulator** → 3V3.
+  The devkit's AMS1117 quiescent current ruins autonomy; for three weeks use a
+  bare module or an HT7333/DC-DC with enable.
+- Do not feed the cell directly into 3V3 without checking the board's regulator:
+  some devkits do not tolerate 4.2 V on that rail.
+- The OLED is turned off by software before sleeping; its charge pump does not
+  stay on.
+
+### UART
+
+- GPIO1 TX and GPIO3 RX, 115200 8N1. The boot log prints the version, reset
+  reason, I2C addresses found, sensor state and IP.
+- The board's USB-CH340 is already connected to those pins; no external adapter
+  is needed.
+
+## Quick wiring summary
+
+```
+AHT20+BMP280: VDD→3V3, GND→GND, SDA→GPIO21, SCL→GPIO22
+Battery:      VBAT→100k→GPIO34→100k→GND, 100nF GPIO34→GND
+Button:       GPIO33→GND (optional, reserved)
+OLED:         integrated, 0x3C, SDA=21, SCL=22
+Serial:       GPIO1/GPIO3, 115200
+```

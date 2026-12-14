@@ -1,0 +1,360 @@
+//! Persisted station configuration and rolling statistics.
+//!
+//! The layout is versioned, CRC-protected and fixed-size so that a torn write
+//! is rejected instead of silently changing the station's behaviour. Strings
+//! are stored as length-prefixed bytes rather than `String` to stay `no_std`
+//! and allocation-free at the storage boundary.
+
+use crate::alerts::Thresholds;
+use crate::sample::crc16_ccitt;
+
+pub const CONFIG_MAGIC: u32 = 0x424E_5731; // "BNW1"
+pub const CONFIG_VERSION: u8 = 1;
+pub const CONFIG_LEN: usize = 160;
+pub const STATS_MAGIC: u32 = 0x5354_4131; // "STA1"
+pub const STATS_LEN: usize = 32;
+
+pub const SSID_MAX: usize = 32;
+pub const PASS_MAX: usize = 64;
+
+/// 0 = automatic (USB bench stays awake, battery duty-cycles),
+/// 1 = force always-awake bench mode, 2 = force duty-cycle battery mode.
+pub const POWER_AUTO: u8 = 0;
+pub const POWER_USB: u8 = 1;
+pub const POWER_BATTERY: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub interval_s: u16,
+    pub publish_every: u8,
+    pub power_override: u8,
+    pub tz_offset_min: i16,
+    pub altitude_m: i16,
+    pub capacity_mah: u16,
+    pub sleep_current_ua: u32,
+    pub awake_current_ma: u8,
+    pub display_secs: u8,
+    pub ssid_len: u8,
+    pub pass_len: u8,
+    pub ssid: [u8; SSID_MAX],
+    pub pass: [u8; PASS_MAX],
+    pub rain_drop_x10: u16,
+    pub mold_rh: u8,
+    pub low_batt_pct: u8,
+    pub cold_c_x10: i16,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let mut config = Self {
+            interval_s: 300,
+            publish_every: 3,
+            power_override: POWER_AUTO,
+            // America/La_Paz has no DST. The API exposes the offset so this is
+            // a declared choice, not a hidden assumption.
+            tz_offset_min: -240,
+            altitude_m: 0,
+            capacity_mah: 2000,
+            // Conservative default for a devkit with an AMS1117 and a CH340:
+            // the board, not the ESP32, dominates sleep current. Set this to
+            // ~50 uA on a low-quiescent-current build.
+            sleep_current_ua: 20_000,
+            awake_current_ma: 90,
+            display_secs: 45,
+            ssid_len: 0,
+            pass_len: 0,
+            ssid: [0; SSID_MAX],
+            pass: [0; PASS_MAX],
+            rain_drop_x10: 15,
+            mold_rh: 70,
+            low_batt_pct: 15,
+            cold_c_x10: 30,
+        };
+        config.sanitize();
+        config
+    }
+}
+
+impl Config {
+    pub fn ssid_str(&self) -> &str {
+        core::str::from_utf8(&self.ssid[..(self.ssid_len as usize).min(SSID_MAX)]).unwrap_or("")
+    }
+
+    pub fn password_str(&self) -> &str {
+        core::str::from_utf8(&self.pass[..(self.pass_len as usize).min(PASS_MAX)]).unwrap_or("")
+    }
+
+    pub fn has_wifi(&self) -> bool {
+        self.ssid_len > 0
+    }
+
+    pub fn set_ssid(&mut self, ssid: &str) -> bool {
+        let bytes = ssid.as_bytes();
+        if bytes.len() > SSID_MAX {
+            return false;
+        }
+        self.ssid = [0; SSID_MAX];
+        self.ssid[..bytes.len()].copy_from_slice(bytes);
+        self.ssid_len = bytes.len() as u8;
+        true
+    }
+
+    pub fn set_password(&mut self, password: &str) -> bool {
+        let bytes = password.as_bytes();
+        if bytes.len() > PASS_MAX {
+            return false;
+        }
+        self.pass = [0; PASS_MAX];
+        self.pass[..bytes.len()].copy_from_slice(bytes);
+        self.pass_len = bytes.len() as u8;
+        true
+    }
+
+    /// Clamp every field into a range the rest of the firmware can rely on.
+    pub fn sanitize(&mut self) {
+        self.interval_s = self.interval_s.clamp(10, 3600);
+        self.publish_every = self.publish_every.clamp(1, 12);
+        if self.power_override > POWER_BATTERY {
+            self.power_override = POWER_AUTO;
+        }
+        self.tz_offset_min = self.tz_offset_min.clamp(-720, 840);
+        self.altitude_m = self.altitude_m.clamp(-500, 9000);
+        self.capacity_mah = self.capacity_mah.clamp(100, 20_000);
+        self.sleep_current_ua = self.sleep_current_ua.clamp(10, 200_000);
+        self.awake_current_ma = self.awake_current_ma.clamp(1, 250);
+        self.display_secs = self.display_secs.min(120);
+        self.ssid_len = self.ssid_len.min(SSID_MAX as u8);
+        self.pass_len = self.pass_len.min(PASS_MAX as u8);
+        self.rain_drop_x10 = self.rain_drop_x10.clamp(3, 100);
+        self.mold_rh = self.mold_rh.clamp(50, 95);
+        self.low_batt_pct = self.low_batt_pct.clamp(5, 40);
+        self.cold_c_x10 = self.cold_c_x10.clamp(-400, 150);
+    }
+
+    pub fn thresholds(&self) -> Thresholds {
+        Thresholds {
+            rain_drop_hpa: self.rain_drop_x10 as f32 / 10.0,
+            mold_rh: self.mold_rh as f32,
+            cold_c: self.cold_c_x10 as f32 / 10.0,
+            low_battery_pct: self.low_batt_pct,
+            ..Thresholds::default()
+        }
+    }
+
+    /// True when the station should remain awake and serve HTTP continuously.
+    pub fn bench_mode(&self, battery_present: bool) -> bool {
+        match self.power_override {
+            POWER_USB => true,
+            POWER_BATTERY => false,
+            _ => !battery_present,
+        }
+    }
+
+    pub fn encode(&self) -> [u8; CONFIG_LEN] {
+        let mut out = [0u8; CONFIG_LEN];
+        out[0..4].copy_from_slice(&CONFIG_MAGIC.to_le_bytes());
+        out[4] = CONFIG_VERSION;
+        out[5..7].copy_from_slice(&self.interval_s.to_le_bytes());
+        out[7] = self.publish_every;
+        out[8] = self.power_override;
+        out[9..11].copy_from_slice(&self.tz_offset_min.to_le_bytes());
+        out[11..13].copy_from_slice(&self.altitude_m.to_le_bytes());
+        out[13..15].copy_from_slice(&self.capacity_mah.to_le_bytes());
+        out[15..19].copy_from_slice(&self.sleep_current_ua.to_le_bytes());
+        out[19] = self.awake_current_ma;
+        out[20] = self.display_secs;
+        out[21] = self.ssid_len;
+        out[22] = self.pass_len;
+        out[23..23 + SSID_MAX].copy_from_slice(&self.ssid);
+        out[23 + SSID_MAX..23 + SSID_MAX + PASS_MAX].copy_from_slice(&self.pass);
+        let base = 23 + SSID_MAX + PASS_MAX;
+        out[base..base + 2].copy_from_slice(&self.rain_drop_x10.to_le_bytes());
+        out[base + 2] = self.mold_rh;
+        out[base + 3] = self.low_batt_pct;
+        out[base + 4..base + 6].copy_from_slice(&self.cold_c_x10.to_le_bytes());
+        let crc = crc16_ccitt(&out[..128]);
+        out[128..130].copy_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 130 {
+            return None;
+        }
+        if u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != CONFIG_MAGIC {
+            return None;
+        }
+        if bytes[4] != CONFIG_VERSION {
+            return None;
+        }
+        let crc = u16::from_le_bytes([bytes[128], bytes[129]]);
+        if crc16_ccitt(&bytes[..128]) != crc {
+            return None;
+        }
+        let mut config = Self {
+            interval_s: u16::from_le_bytes([bytes[5], bytes[6]]),
+            publish_every: bytes[7],
+            power_override: bytes[8],
+            tz_offset_min: i16::from_le_bytes([bytes[9], bytes[10]]),
+            altitude_m: i16::from_le_bytes([bytes[11], bytes[12]]),
+            capacity_mah: u16::from_le_bytes([bytes[13], bytes[14]]),
+            sleep_current_ua: u32::from_le_bytes([bytes[15], bytes[16], bytes[17], bytes[18]]),
+            awake_current_ma: bytes[19],
+            display_secs: bytes[20],
+            ssid_len: bytes[21],
+            pass_len: bytes[22],
+            ssid: [0; SSID_MAX],
+            pass: [0; PASS_MAX],
+            rain_drop_x10: u16::from_le_bytes([bytes[119], bytes[120]]),
+            mold_rh: bytes[121],
+            low_batt_pct: bytes[122],
+            cold_c_x10: i16::from_le_bytes([bytes[123], bytes[124]]),
+        };
+        config.ssid.copy_from_slice(&bytes[23..23 + SSID_MAX]);
+        config.pass.copy_from_slice(&bytes[55..55 + PASS_MAX]);
+        if config.ssid_len as usize > SSID_MAX || config.pass_len as usize > PASS_MAX {
+            return None;
+        }
+        config.sanitize();
+        Some(config)
+    }
+}
+
+/// Rolling counters that survive reboots. They are advisory: losing them never
+/// changes what a measurement means.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub boot_count: u32,
+    pub awake_ms_ema: u32,
+    pub total_awake_s: u32,
+    pub last_sync_ts: u32,
+    pub publish_count: u32,
+    pub wifi_fail_streak: u8,
+}
+
+impl Stats {
+    pub fn encode(&self) -> [u8; STATS_LEN] {
+        let mut out = [0u8; STATS_LEN];
+        out[0..4].copy_from_slice(&STATS_MAGIC.to_le_bytes());
+        out[4..8].copy_from_slice(&self.boot_count.to_le_bytes());
+        out[8..12].copy_from_slice(&self.awake_ms_ema.to_le_bytes());
+        out[12..16].copy_from_slice(&self.total_awake_s.to_le_bytes());
+        out[16..20].copy_from_slice(&self.last_sync_ts.to_le_bytes());
+        out[20..24].copy_from_slice(&self.publish_count.to_le_bytes());
+        out[24] = self.wifi_fail_streak;
+        let crc = crc16_ccitt(&out[..26]);
+        out[26..28].copy_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 28 {
+            return None;
+        }
+        if u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != STATS_MAGIC {
+            return None;
+        }
+        let crc = u16::from_le_bytes([bytes[26], bytes[27]]);
+        if crc16_ccitt(&bytes[..26]) != crc {
+            return None;
+        }
+        Some(Self {
+            boot_count: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+            awake_ms_ema: u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+            total_awake_s: u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+            last_sync_ts: u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+            publish_count: u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+            wifi_fail_streak: bytes[24],
+        })
+    }
+
+    /// Exponential moving average of awake time, in milliseconds.
+    pub fn note_awake(&mut self, awake_ms: u32) {
+        if self.awake_ms_ema == 0 {
+            self.awake_ms_ema = awake_ms;
+        } else {
+            self.awake_ms_ema = (self.awake_ms_ema * 7 + awake_ms) / 8;
+        }
+        self.total_awake_s = self
+            .total_awake_s
+            .saturating_add(awake_ms.saturating_add(500) / 1000);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sane() {
+        let config = Config::default();
+        assert_eq!(config.interval_s, 300);
+        assert!(!config.has_wifi());
+        assert_eq!(config.thresholds().rain_drop_hpa, 1.5);
+        assert_eq!(config.thresholds().cold_c, 3.0);
+    }
+
+    #[test]
+    fn config_roundtrips_with_credentials() {
+        let mut config = Config::default();
+        assert!(config.set_ssid("Casa Barnowl"));
+        assert!(config.set_password("correct horse battery staple"));
+        config.tz_offset_min = -180;
+        let encoded = config.encode();
+        let decoded = Config::decode(&encoded).unwrap();
+        assert_eq!(decoded.ssid_str(), "Casa Barnowl");
+        assert_eq!(decoded.password_str(), "correct horse battery staple");
+        assert_eq!(decoded.tz_offset_min, -180);
+        assert_eq!(decoded, config);
+    }
+
+    #[test]
+    fn a_corrupt_config_is_rejected() {
+        let config = Config::default();
+        let mut encoded = config.encode();
+        encoded[9] ^= 0x40;
+        assert_eq!(Config::decode(&encoded), None);
+        encoded = config.encode();
+        encoded[4] = 99;
+        assert_eq!(Config::decode(&encoded), None);
+    }
+
+    #[test]
+    fn strings_are_bounded() {
+        let mut config = Config::default();
+        assert!(!config.set_ssid(&"x".repeat(SSID_MAX + 1)));
+        assert!(!config.set_password(&"y".repeat(PASS_MAX + 1)));
+        assert!(config.set_ssid("ok"));
+        assert!(config.set_password(""));
+        assert_eq!(config.ssid_str(), "ok");
+    }
+
+    #[test]
+    fn sanitize_clamps_dangerous_values() {
+        let mut config = Config::default();
+        config.interval_s = 0;
+        config.publish_every = 0;
+        config.tz_offset_min = -2000;
+        config.sleep_current_ua = 0;
+        config.sanitize();
+        assert_eq!(config.interval_s, 10);
+        assert_eq!(config.publish_every, 1);
+        assert_eq!(config.tz_offset_min, -720);
+        assert_eq!(config.sleep_current_ua, 10);
+    }
+
+    #[test]
+    fn stats_roundtrip_and_average() {
+        let mut stats = Stats {
+            boot_count: 7,
+            ..Stats::default()
+        };
+        stats.note_awake(2000);
+        stats.note_awake(3000);
+        let encoded = stats.encode();
+        let decoded = Stats::decode(&encoded).unwrap();
+        assert_eq!(decoded.boot_count, 7);
+        assert_eq!(decoded.awake_ms_ema, 2125);
+        assert_eq!(decoded.total_awake_s, 5);
+    }
+}
