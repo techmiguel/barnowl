@@ -9,6 +9,7 @@
 
 pub const ADDRESS: u8 = 0x38;
 pub const CMD_STATUS: u8 = 0x71;
+pub const CMD_SOFT_RESET: u8 = 0xBA;
 pub const CMD_INIT: [u8; 3] = [0xBE, 0x08, 0x00];
 pub const CMD_TRIGGER: [u8; 3] = [0xAC, 0x33, 0x00];
 

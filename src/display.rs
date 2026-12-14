@@ -24,7 +24,7 @@ use embedded_graphics::{
     pixelcolor::BinaryColor,
     prelude::*,
     primitives::{Line, PrimitiveStyle, Rectangle},
-    text::Text,
+    text::{Baseline, Text, TextStyleBuilder},
 };
 use embedded_hal::i2c::I2c;
 
@@ -270,8 +270,8 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
     fb.clear();
 
     // Header: identity, network, power mode, clock.
-    draw(fb, "BARNOWL", 0, 0, &FONT_6X10);
-    draw(fb, ui.net.label(), 44, 0, &FONT_6X10);
+    draw(fb, "BARNOWL", 0, 2, &FONT_6X10);
+    draw(fb, ui.net.label(), 44, 2, &FONT_6X10);
     if ui.mode != PowerMode::Normal {
         draw(
             fb,
@@ -280,8 +280,8 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
             } else {
                 "SOS"
             },
-            68,
-            0,
+            70,
+            2,
             &FONT_6X10,
         );
     }
@@ -292,9 +292,9 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
         let _ = clock.write_str("--:--");
     }
     if ui.time_known && !ui.time_synced {
-        draw(fb, "~", 92, 0, &FONT_6X10);
+        draw(fb, "~", 90, 2, &FONT_6X10);
     }
-    draw(fb, clock.as_str(), 98, 0, &FONT_6X10);
+    draw(fb, clock.as_str(), 96, 2, &FONT_6X10);
 
     // Temperature: the biggest number on the screen.
     let mut temp = StrBuf::<12>::new();
@@ -309,7 +309,7 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
     }
     draw(fb, temp.as_str(), 0, 10, &FONT_10X20);
     let temp_arrow_x = 2 + temp.as_str().len() as i32 * 10;
-    draw(fb, ui.temp_trend.arrow(), temp_arrow_x, 12, &FONT_6X10);
+    draw(fb, ui.temp_trend.arrow(), temp_arrow_x, 15, &FONT_6X10);
 
     // Pressure, absolute station pressure in whole hPa (the declared error is
     // +/-1 hPa, so tenths would be false precision).
@@ -322,9 +322,9 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
             let _ = pressure.write_str("----");
         }
     }
-    draw(fb, pressure.as_str(), 70, 14, &FONT_6X10);
-    draw(fb, "hPa", 96, 14, &FONT_6X10);
-    draw(fb, ui.pressure_trend.arrow(), 116, 14, &FONT_6X10);
+    draw(fb, pressure.as_str(), 70, 15, &FONT_6X10);
+    draw(fb, "hPa", 96, 15, &FONT_6X10);
+    draw(fb, ui.pressure_trend.arrow(), 116, 15, &FONT_6X10);
 
     // Humidity and battery share the middle row.
     let mut humidity = StrBuf::<12>::new();
@@ -352,7 +352,7 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
         let mut days_buf = StrBuf::<8>::new();
         let _ = bfmt::fmt_days(&mut days_buf, days);
         let _ = days_buf.write_str("d");
-        draw(fb, days_buf.as_str(), 110, 34, &FONT_6X10);
+        draw(fb, days_buf.as_str(), 108, 34, &FONT_6X10);
     }
 
     // Bottom strip: alerts win over history.
@@ -363,11 +363,11 @@ pub fn render(fb: &mut FrameBuffer, ui: &UiData, history: &History) {
             .ok();
         let mut banner = StrBuf::<28>::new();
         let _ = write!(banner, "! {}", alert.message);
-        draw_inverted(fb, banner.as_str(), 2, 49, &FONT_6X10);
+        draw_inverted(fb, banner.as_str(), 2, 50, &FONT_6X10);
         if ui.alerts.count() > 1 {
             let mut count = StrBuf::<8>::new();
             let _ = write!(count, "+{}", ui.alerts.count() - 1);
-            draw_inverted(fb, count.as_str(), 116, 49, &FONT_6X10);
+            draw_inverted(fb, count.as_str(), 116, 50, &FONT_6X10);
         }
     } else {
         draw_pressure_history(fb, history, ui.now);
@@ -381,9 +381,14 @@ fn draw(
     y: i32,
     font: &'static embedded_graphics::mono_font::MonoFont<'static>,
 ) {
-    Text::new(value, Point::new(x, y), text_style(font))
-        .draw(fb)
-        .ok();
+    Text::with_text_style(
+        value,
+        Point::new(x, y),
+        text_style(font),
+        TextStyleBuilder::new().baseline(Baseline::Top).build(),
+    )
+    .draw(fb)
+    .ok();
 }
 
 fn draw_inverted(
@@ -393,9 +398,14 @@ fn draw_inverted(
     y: i32,
     font: &'static embedded_graphics::mono_font::MonoFont<'static>,
 ) {
-    Text::new(value, Point::new(x, y), text_style_inverted(font))
-        .draw(fb)
-        .ok();
+    Text::with_text_style(
+        value,
+        Point::new(x, y),
+        text_style_inverted(font),
+        TextStyleBuilder::new().baseline(Baseline::Top).build(),
+    )
+    .draw(fb)
+    .ok();
 }
 
 /// Six hours of pressure as a sparkline in the bottom 13 pixels.

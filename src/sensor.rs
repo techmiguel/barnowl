@@ -252,6 +252,14 @@ impl Bmp280 {
 
 impl Aht20 {
     fn probe<I: I2c>(i2c: &mut I) -> Result<Self, ()> {
+        // Soft reset first: a sensor that was reset mid-conversion can report
+        // a calibrated status while its humidity channel is stuck at full
+        // scale. The reset costs 20 ms once per boot.
+        let _ = i2c.write(AHT20_ADDRESS, &[aht20::CMD_SOFT_RESET]);
+        esp_hal::delay::Delay::new().delay_millis(20);
+        let _ = i2c.write(AHT20_ADDRESS, &aht20::CMD_INIT);
+        esp_hal::delay::Delay::new().delay_millis(20);
+
         let mut status = [0u8; 1];
         i2c.write_read(AHT20_ADDRESS, &[aht20::CMD_STATUS], &mut status)
             .map_err(|_| ())?;
@@ -267,9 +275,12 @@ impl Aht20 {
     }
 
     fn read<I: I2c>(&mut self, i2c: &mut I) -> Option<AhtReading> {
+        // Some AHT20 clones report "calibrated" before their humidity channel
+        // is ready; sending the init command again is harmless and cheap.
+        let _ = i2c.write(self.address, &aht20::CMD_INIT);
+        esp_hal::delay::Delay::new().delay_millis(20);
         i2c.write(self.address, &aht20::CMD_TRIGGER).ok()?;
-        // The AHT20 needs up to 80 ms for a conversion.
-        esp_hal::delay::Delay::new().delay_millis(80);
+        esp_hal::delay::Delay::new().delay_millis(120);
         let mut bytes = [0u8; 7];
         i2c.read(self.address, &mut bytes).ok()?;
         aht20::decode(&bytes)
