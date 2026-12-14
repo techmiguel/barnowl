@@ -290,7 +290,7 @@ Pure logic (host, no hardware):
 cargo +stable-x86_64-pc-windows-msvc test -p barnowl-core --target x86_64-pc-windows-msvc
 ```
 
-53 tests cover: CRC and sample packing, history ring, windows and coverage,
+54 tests cover: CRC and sample packing, history ring, windows and coverage,
 trends, Li-ion curve, autonomy, thresholds and hysteresis for all four alerts,
 BME280 compensation against the datasheet example, AHT20 (20-bit values + CRC),
 date/time formatting, and configuration serialization.
@@ -369,4 +369,5 @@ PINOUT.md             wiring
 ## License
 
 MIT OR Apache-2.0. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
+
 

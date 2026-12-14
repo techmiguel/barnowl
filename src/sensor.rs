@@ -252,22 +252,23 @@ impl Bmp280 {
 
 impl Aht20 {
     fn probe<I: I2c>(i2c: &mut I) -> Result<Self, ()> {
-        // Soft reset first: a sensor that was reset mid-conversion can report
-        // a calibrated status while its humidity channel is stuck at full
-        // scale. The reset costs 20 ms once per boot.
-        let _ = i2c.write(AHT20_ADDRESS, &[aht20::CMD_SOFT_RESET]);
-        esp_hal::delay::Delay::new().delay_millis(20);
-        let _ = i2c.write(AHT20_ADDRESS, &aht20::CMD_INIT);
-        esp_hal::delay::Delay::new().delay_millis(20);
-
+        // AHT20 datasheet 5.4: wait 40 ms after power-on, check status bit 3,
+        // and only initialize when that calibration bit is clear. Do not send
+        // DHT20 register commands and do not re-initialize on every read.
+        esp_hal::delay::Delay::new().delay_millis(40);
         let mut status = [0u8; 1];
         i2c.write_read(AHT20_ADDRESS, &[aht20::CMD_STATUS], &mut status)
             .map_err(|_| ())?;
         if status[0] & aht20::STATUS_CALIBRATED == 0 {
+            let _ = i2c.write(AHT20_ADDRESS, &[aht20::CMD_SOFT_RESET]);
+            esp_hal::delay::Delay::new().delay_millis(20);
             i2c.write(AHT20_ADDRESS, &aht20::CMD_INIT).map_err(|_| ())?;
             esp_hal::delay::Delay::new().delay_millis(10);
             i2c.write_read(AHT20_ADDRESS, &[aht20::CMD_STATUS], &mut status)
                 .map_err(|_| ())?;
+            if status[0] & aht20::STATUS_CALIBRATED == 0 {
+                return Err(());
+            }
         }
         Ok(Self {
             address: AHT20_ADDRESS,
@@ -275,15 +276,19 @@ impl Aht20 {
     }
 
     fn read<I: I2c>(&mut self, i2c: &mut I) -> Option<AhtReading> {
-        // Some AHT20 clones report "calibrated" before their humidity channel
-        // is ready; sending the init command again is harmless and cheap.
-        let _ = i2c.write(self.address, &aht20::CMD_INIT);
-        esp_hal::delay::Delay::new().delay_millis(20);
-        i2c.write(self.address, &aht20::CMD_TRIGGER).ok()?;
-        esp_hal::delay::Delay::new().delay_millis(120);
-        let mut bytes = [0u8; 7];
-        i2c.read(self.address, &mut bytes).ok()?;
-        aht20::decode(&bytes)
+        // 0xAC 0x33 0x00, wait up to 80 ms, read status + 20-bit humidity +
+        // 20-bit temperature + CRC. A retry handles a busy or corrupt frame;
+        // a valid saturated frame is reported as-is (100 %RH is a real value).
+        for attempt in 0..3 {
+            i2c.write(self.address, &aht20::CMD_TRIGGER).ok()?;
+            esp_hal::delay::Delay::new().delay_millis(80 + attempt * 20);
+            let mut bytes = [0u8; 7];
+            i2c.read(self.address, &mut bytes).ok()?;
+            if let Some(reading) = aht20::decode(&bytes) {
+                return Some(reading);
+            }
+        }
+        None
     }
 }
 

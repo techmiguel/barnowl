@@ -105,4 +105,15 @@ mod tests {
         bytes[0] |= STATUS_BUSY;
         assert_eq!(decode(&bytes), None);
     }
+
+    #[test]
+    fn saturated_humidity_is_a_valid_full_scale_frame() {
+        // Exactly the frame the AHT20 returned on the bench: calibrated,
+        // humidity 0xFFFFF, temperature ~27.99 C, valid CRC.
+        let bytes = encode(408_843, 1_048_575);
+        assert_eq!(bytes[1..3], [0xFF, 0xFF]);
+        let reading = decode(&bytes).unwrap();
+        assert!(reading.rh_pct > 99.99);
+        assert!((reading.temp_c - 27.99).abs() < 0.01);
+    }
 }
