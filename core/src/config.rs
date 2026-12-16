@@ -331,11 +331,13 @@ mod tests {
 
     #[test]
     fn sanitize_clamps_dangerous_values() {
-        let mut config = Config::default();
-        config.interval_s = 0;
-        config.publish_every = 0;
-        config.tz_offset_min = -2000;
-        config.sleep_current_ua = 0;
+        let mut config = Config {
+            interval_s: 0,
+            publish_every: 0,
+            tz_offset_min: -2000,
+            sleep_current_ua: 0,
+            ..Default::default()
+        };
         config.sanitize();
         assert_eq!(config.interval_s, 10);
         assert_eq!(config.publish_every, 1);
