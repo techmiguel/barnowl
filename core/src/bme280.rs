@@ -9,6 +9,7 @@
 //! * temperature: +/-0.5 C
 //! * relative humidity: +/-3 %RH
 //! * pressure: +/-1.0 hPa
+//!
 //! These are the numbers the station shows and serves; it does not pretend to
 //! resolve tenths.
 
@@ -240,7 +241,7 @@ mod tests {
             measurement.temp_c
         );
         assert!(
-            (measurement.pressure_hpa - 1006.532_7).abs() < 0.01,
+            (measurement.pressure_hpa - 1_006.532_7).abs() < 0.01,
             "pressure was {}",
             measurement.pressure_hpa
         );
