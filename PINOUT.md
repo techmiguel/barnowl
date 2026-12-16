@@ -17,7 +17,7 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
 | Sensor power | **3V3** | 3.3 V | Do not power the breakout from 5 V |
 | Ground | **GND** | 0 V | Common ground with the board |
 | Battery voltage | **GPIO34** | ADC1_CH6, input only | 100 kΩ / 100 kΩ divider + 100 nF to GND |
-| Button (reserved) | **GPIO33** | input, pull-up | To GND; not used by firmware 0.1 |
+| Button (reserved) | **GPIO33** | input, pull-up | To GND; not used by firmware 0.3 |
 | Status LED | **GPIO2** | output | On-board LED on many devkits; not used yet |
 | UART0 TX | **GPIO1** | output | Logs at 115200 |
 | UART0 RX | **GPIO3** | input | Free for a future bench command |
@@ -146,7 +146,7 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
 ### Button
 
 - GPIO33 to GND with the internal pull-up. It is reserved for "wake and stay
-  awake" in a future version; firmware 0.1 **does not** use it to wake.
+  awake" in a future version; firmware 0.3 **does not** use it to wake.
 - Do not use GPIO0 (BOOT) as a wake button: if held during reset, the chip enters
   download mode and the station does not start.
 
