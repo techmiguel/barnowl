@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Firmware image and GitHub release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          manifest_version="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          if [ -z "$manifest_version" ]; then
+            echo "::error file=Cargo.toml::No package version found"
+            exit 1
+          fi
+          if [ "$tag_version" != "$manifest_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $manifest_version"
+            exit 1
+          fi
+          echo "VERSION=$manifest_version" >> "$GITHUB_ENV"
+          echo "Checking out tag $GITHUB_REF_NAME as firmware $manifest_version"
+      # Same toolchain as ci.yml: esp-hal 0.23 and espflash 3.3 are required by
+      # the ESP32-D0WD rev1.0 board.
+      - uses: esp-rs/xtensa-toolchain@v1.7
+        with:
+          default: true
+          buildtargets: esp32
+          ldproxy: false
+      - name: Build firmware
+        run: cargo build --release
+      - name: Install espflash 3.3.0
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/espflash-3.3.0.zip"
+          curl -fsSL \
+            "https://github.com/esp-rs/espflash/releases/download/v3.3.0/espflash-x86_64-unknown-linux-gnu.zip" \
+            -o "$archive"
+          echo "83611abe54c8e3d8c5a6b44948f4505b9cee05505577e2d9276e35a51e503d64  $archive" | sha256sum -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP/espflash-3.3.0"
+          echo "$RUNNER_TEMP/espflash-3.3.0" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/espflash-3.3.0/espflash" --version
+      - name: Build merged firmware image
+        run: |
+          set -euo pipefail
+          version="$VERSION"
+          image="barnowl-v${version}.bin"
+          elf="barnowl-v${version}.elf"
+          mkdir -p dist
+          espflash save-image --chip esp32 --merge -T partitions.csv \
+            "target/xtensa-esp32-none-elf/release/barnowl" "dist/$image"
+          cp "target/xtensa-esp32-none-elf/release/barnowl" "dist/$elf"
+          (cd dist && sha256sum "$image" "$elf" > SHA256SUMS)
+          ls -l "dist/$image" "dist/$elf"
+      - name: Build release notes
+        run: |
+          set -euo pipefail
+          version="$VERSION"
+          image="barnowl-v${version}.bin"
+          elf="barnowl-v${version}.elf"
+          if [ ! -f CHANGELOG.md ]; then
+            echo "::error file=CHANGELOG.md::CHANGELOG.md is required for the release notes"
+            exit 1
+          fi
+          changes="$(awk -v version="$version" '
+            /^## / {
+              if (found) exit
+              if ($2 == version) { found = 1; next }
+            }
+            found { print }
+          ' CHANGELOG.md)"
+          if [ -z "$changes" ]; then
+            echo "::error file=CHANGELOG.md::No section for version $version"
+            exit 1
+          fi
+          {
+            printf '## Changes\n\n%s\n\n' "$changes"
+            printf '## Firmware image\n\n'
+            printf '`%s` is a merged image for the ESP32 (4 MiB flash, ESP32 rev1.0).\n' "$image"
+            printf 'It contains the bootloader, the partition table and the application, and\n'
+            printf 'must be written at address `0x0`. It was generated with espflash 3.3.0.\n\n'
+            printf '`%s` is the ELF with debug symbols, for diagnostics only; do not write\n' "$elf"
+            printf 'it at `0x0`.\n\n'
+            printf '## Flashing\n\n'
+            printf 'With espflash 3.3.0:\n\n'
+            printf '```sh\nespflash write-bin --chip esp32 --port /dev/ttyUSB0 0x0 %s\n```\n\n' "$image"
+            printf 'With esptool:\n\n'
+            printf '```sh\nesptool.py --chip esp32 --port /dev/ttyUSB0 write_flash 0x0 %s\n```\n\n' "$image"
+            printf 'Replace `/dev/ttyUSB0` with the board serial port (`COM4` on Windows).\n'
+            printf 'The attached `SHA256SUMS` can be checked with `sha256sum -c SHA256SUMS`.\n'
+          } > dist/release-notes.md
+          cat dist/release-notes.md
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$VERSION"
+          image="barnowl-v${version}.bin"
+          elf="barnowl-v${version}.elf"
+          notes="dist/release-notes.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "dist/$image" "dist/$elf" dist/SHA256SUMS --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "barnowl $GITHUB_REF_NAME" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" "dist/$image" "dist/$elf" dist/SHA256SUMS \
+              --title "barnowl $GITHUB_REF_NAME" \
+              --notes-file "$notes" \
+              --verify-tag
+          fi
