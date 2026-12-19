@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           tag_version="${GITHUB_REF_NAME#v}"
-          manifest_version="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          manifest_version="$(awk -F'"' '/^version[ \t]*=/{print $2; exit}' Cargo.toml)"
           if [ -z "$manifest_version" ]; then
             echo "::error file=Cargo.toml::No package version found"
             exit 1
@@ -58,7 +58,7 @@ jobs:
           image="barnowl-v${version}.bin"
           elf="barnowl-v${version}.elf"
           mkdir -p dist
-          espflash save-image --chip esp32 --merge -T partitions.csv \
+          espflash save-image --chip esp32 --merge --skip-padding -T partitions.csv \
             "target/xtensa-esp32-none-elf/release/barnowl" "dist/$image"
           cp "target/xtensa-esp32-none-elf/release/barnowl" "dist/$elf"
           (cd dist && sha256sum "$image" "$elf" > SHA256SUMS)
@@ -89,7 +89,9 @@ jobs:
             printf '## Firmware image\n\n'
             printf '`%s` is a merged image for the ESP32 (4 MiB flash, ESP32 rev1.0).\n' "$image"
             printf 'It contains the bootloader, the partition table and the application, and\n'
-            printf 'must be written at address `0x0`. It was generated with espflash 3.3.0.\n\n'
+            printf 'must be written at address `0x0`. It was generated with espflash 3.3.0.\n'
+            printf 'The image ends after the application, so writing it keeps the `storage`\n'
+            printf 'partition (journal and configuration) at 0x3F0000.\n\n'
             printf '`%s` is the ELF with debug symbols, for diagnostics only; do not write\n' "$elf"
             printf 'it at `0x0`.\n\n'
             printf '## Flashing\n\n'
