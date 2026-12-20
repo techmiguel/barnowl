@@ -40,7 +40,10 @@ alone, espflash 4.x and esp-hal 1.x become possible; that migration is not done,
 because it would drop the rev 1 devkit. The barnowl-lp board adds one pin:
 GPIO25, driven low at boot, powers the OLED, the I2C pull-ups and the DHT11
 (see [hardware/DESIGN.md](hardware/DESIGN.md)). On the devkit GPIO25 is
-unconnected. Not yet tested on rev 3 hardware.
+unconnected, so the devkit with its perfboard and battery, the setup the
+station is built on, behaves as before. The barnowl-lp board is a
+demonstration design and has not been built, so this is not tested on rev 3
+hardware.
 
 Full pinout: **[PINOUT.md](PINOUT.md)**.
 
