@@ -1,0 +1,21 @@
+# Footprints checked in BO-H1 (delegated datasheet review); Migue confirms them in the PR review.
+# Each line says what it was compared with. "LP-H1" = same footprint and same LCSC part, already
+# approved against its datasheet in the LoadPilot board.
+Button_Switch_SMD:SW_Push_1P1T_XKB_TS-1187A  # LP-H1 (XKB TS-1187A, C318884)
+Capacitor_SMD:C_0603_1608Metric  # LP-H1, EIA 0603
+Capacitor_SMD:C_0805_2012Metric  # LP-H1, EIA 0805
+Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12  # LP-H1 (HRO TYPE-C-31-M-12, C165948)
+LED_SMD:LED_0603_1608Metric  # LP-H1, pad 1 = cathode
+Resistor_SMD:R_0603_1608Metric  # EIA 0603, same land pattern family as the 0603 capacitors
+Connector_JST:JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal  # named for the ordered part S2B-PH-SM4-TB (C295747); pin 1 = VBAT, check cell polarity (HUM-POL-001)
+Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical  # 2.54 mm pitch, 1.0 mm drill, plain header
+Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical  # 2.54 mm pitch, 1.0 mm drill, plain header
+Diode_SMD:D_SOD-123  # B5819W (C8598) is SOD-123; pad 1 = cathode
+Diode_SMD:D_SOD-323  # BAT54WS (C22629) is SOD-323; pad 1 = cathode
+MountingHole:MountingHole_2.7mm_M2.5  # non-plated 2.7 mm hole for M2.5
+Package_LGA:Bosch_LGA-8_2x2.5mm_P0.65mm_ClockwisePinNumbering  # BMP280 2.0x2.5 LGA-8, pitch 0.65, pin 1 GND, clockwise as in the datasheet
+Package_SO:SOIC-16_3.9x9.9mm_P1.27mm  # CH340C (C84681) is SOP-16 150 mil
+Package_TO_SOT_SMD:SOT-23  # AO3401A, MMBT3904, XC6206: SOT-23, pinout checked per part in pins.yaml
+Package_TO_SOT_SMD:SOT-23-5  # MCP73831 (SOT-23-5), RT9080-33GJ5 (TSOT-23-5, same land pattern); pinout in pins.yaml
+barnowl:AHT20_DFN-6_3x3mm_P1.0mm  # drawn from the AHT20 datasheet: 3x3 DFN-6, pitch 1.0, pads 0.75x0.5 at x=+-1.1
+barnowl:ESP32-WROOM-32E_Via0.3  # KiCad RF_Module:ESP32-WROOM-32E (Espressif land pattern) with the 12 thermal vias drilled 0.3 instead of 0.2

@@ -1,0 +1,43 @@
+# Project requirements. Inherits kicad-verify's base requirements (`kicadverify requirements`).
+params:
+  fab:
+    profile: jlcpcb-1-2-layer-standard
+  # Design budget, not measured: 500 mA charge current plus the ESP32 Wi-Fi peak.
+  net_currents: {"/VBUS": 1.0, "/VSYS": 0.6, "/VBAT": 0.6, "+3V3": 0.5}
+  net_voltages: {"/VBUS": 5, "/VSYS": 5, "/VBAT": 4.2, "+3V3": 3.3, "/USB_RXD": 3.3, "/ESP_TX": 3.3}
+  mounting_holes: {drill_mm: 2.7, tol_mm: 0.1, expected: [[103.5, 138.5], [157, 139]]}
+requirements:
+  - id: PRJ-PWR-001
+    text: "The module is supplied from +3V3"
+    source: {kind: datasheet, ref: "ESP32-WROOM-32E datasheet, Pin Definitions, pin 2 3V3"}
+    check: {type: pin_net, ref: U3, pin: 2, net: "+3V3"}
+  - id: PRJ-PWR-002
+    text: "The 3.3 V regulator runs from VSYS (USB through D1, or the cell through Q1)"
+    source: {kind: customer, ref: "hardware/DESIGN.md, Blocks"}
+    check: {type: pin_net, ref: U2, pin: 1, net: "/VSYS"}
+  - id: PRJ-CHG-001
+    text: "The charger output goes to the battery connector net"
+    source: {kind: datasheet, ref: "MCP73831 datasheet, pin 3 VBAT"}
+    check: {type: pin_net, ref: U1, pin: 3, net: "/VBAT"}
+  - id: PRJ-BAT-001
+    text: "Battery connector pin 1 is VBAT, pin 2 is GND"
+    source: {kind: customer, ref: "hardware/DESIGN.md, Review points (JST polarity)"}
+    check: {type: pin_net, ref: J2, pin: 1, net: "/VBAT"}
+  - id: PRJ-SW-001
+    text: "GPIO25 (module pin 10) drives the peripheral rail switch"
+    source: {kind: customer, ref: "hardware/DESIGN.md, Pin map; firmware src/main.rs (BO-C2)"}
+    check: {type: pin_net, ref: U3, pin: 10, net: "/PERIPH_EN_N"}
+  - id: PRJ-ADC-001
+    text: "Battery sense divider goes to IO34 (module pin 6), an ADC1 input usable with Wi-Fi on"
+    source: {kind: datasheet, ref: "ESP32 datasheet, ADC2 is unavailable while Wi-Fi runs"}
+    check: {type: pin_net, ref: U3, pin: 6, net: "/VBAT_SENSE"}
+  - id: PRJ-SIZE-001
+    text: "Board is 60 x 42 mm"
+    source: {kind: customer, ref: "hardware/DESIGN.md"}
+    check: {type: board_size, width_mm: 60, height_mm: 42}
+  - id: PRJ-LAYERS-001
+    text: "Two copper layers"
+    source: {kind: customer, ref: "BO-H1: JLCPCB 2-layer PCBA"}
+    check: {type: layer_count, layers: 2}
+disable:
+  - {id: ISO-SEP-001, reason: "No hazardous voltage: USB 5 V and one Li-ion cell only", by: "BO-H1 layout, pending review", date: "2026-12-19"}

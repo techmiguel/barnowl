@@ -1,0 +1,2 @@
+name: "barnowl-lp (BO-H1)"
+status: dev            # dev | release   (set by `kicadverify release`)

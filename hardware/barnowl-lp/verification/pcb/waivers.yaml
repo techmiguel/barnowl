@@ -1,0 +1,8 @@
+# One entry per accepted finding or coverage gap (the key is printed next to it), with the reason,
+# the date, who accepted it and an optional expiry. Waived items stay in every report as deviations.
+waivers:
+  - {check: CIR-POL-001, key: 0bbd574a57, reason: "D2 anode on VBUS, cathode to MCP73831 STAT (open drain, low while charging): the LED lights while charging. Not reversed.", date: "2026-12-19", by: "BO-H1 layout, pending review"}
+  - {check: FAB-DFM-001, key: ece59aa8d7, reason: "Thermal vias inside the module ground pad (Espressif footprint, drill raised from 0.2 to 0.3 mm). Same net, plated; 0.15 mm ring meets the via ring (0.1 mm), not the component-hole ring. Confirm with JLCPCB at order time.", date: "2026-12-19", by: "BO-H1 layout, pending review"}
+  - {check: PCB-ERC-001, key: a9fa19adf2, reason: "BMP280 SDO tied to GND on purpose (I2C address 0x76); KiCad types SDO as bidirectional, so it flags the power-flagged GND net.", date: "2026-12-19", by: "BO-H1 layout, pending review"}
+  - {check: FAB-CPL-001, key: ca4cc51466, reason: "U3 (ESP32-WROOM-32E) CPL uses the KiCad footprint origin, the centre of the module body including the antenna, 3.62 mm from the pad centroid. Confirm in the JLCPCB placement preview (HUM-CPL-001) before ordering.", date: "2026-12-19", by: "BO-H1 layout, pending review"}
+  - {check: FAB-CPL-001, key: 415edf7e85, reason: "J1 (HRO TYPE-C-31-M-12) CPL uses the KiCad footprint origin, 1.50 mm from the pad centroid because the shell pads are offset from the signal pads. Confirm in the JLCPCB placement preview (HUM-CPL-001) before ordering.", date: "2026-12-19", by: "BO-H1 layout, pending review"}
