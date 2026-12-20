@@ -1,7 +1,9 @@
 # barnowl-lp · low-power board, design notes
 
-Status: **design only**, not fabricated, nothing measured. Every current below is
-an estimate from datasheets.
+Status: **demonstration design**, not going to fabrication for now (the
+station is built on the devkit with a perfboard and a battery). Not
+fabricated, nothing measured. Every current below is an estimate from
+datasheets.
 
 Goal: let the station sleep at tens of microamps instead of the ~20 mA the
 Ideaspark devkit draws (AMS1117 + CH340 always powered).
@@ -71,4 +73,4 @@ joined to the rest through a 5 mm neck on the right edge. See
 3. OLED module pin order assumed GND-VCC-SCL-SDA; some modules swap VCC/GND.
 4. Charge current 500 mA (R PROG 2 kΩ): change it for cells under 500 mAh.
 5. Module thermal vias drilled 0.3 mm (0.15 mm ring) and the CPL origin of U3
-   and J1: confirm both with JLCPCB when ordering.
+   and J1: confirm both with JLCPCB if the board is ever ordered.

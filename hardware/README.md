@@ -5,9 +5,12 @@ with LiPo charging, a 2 µA regulator, AHT20 + BMP280 on their own corner, and
 headers for the OLED and DHT11 modules. Design notes and the estimated sleep
 budget are in [DESIGN.md](DESIGN.md).
 
-**Status: design only.** Not fabricated, nothing measured. The fab gate of
-kicad-verify passes with the deviations listed below; the human sign-offs
-(fit, polarity, placement preview, prototype) are still open.
+**Status: demonstration design.** It is not going to fabrication for now:
+the station is being built on the Ideaspark devkit with a perfboard and a
+battery, and the firmware targets that setup. Not fabricated, nothing
+measured. The fab gate of kicad-verify passes with the deviations listed
+below; the full verification and the human sign-offs (fit, polarity,
+placement preview, prototype) wait until the board is finished.
 
 ![top](barnowl-lp/renders/barnowl-lp-top.png)
 
@@ -17,7 +20,7 @@ kicad-verify passes with the deviations listed below; the human sign-offs
 |---|---|
 | `barnowl-lp/barnowl-lp.kicad_*` | KiCad 10 project: schematic and 2-layer PCB, 60 x 42 mm |
 | `barnowl-lp/barnowl.kicad_sym`, `barnowl.pretty/` | Project library: AHT20, XC6206 symbol; AHT20 footprint; WROOM-32E footprint with 0.3 mm thermal vias |
-| `barnowl-lp/fabrication/` | JLCPCB outputs: Gerbers + drill (`gerbers_JLCPCB.zip`), `BOM_JLCPCB.csv`, `CPL_JLCPCB.csv` |
+| `barnowl-lp/fabrication/` | JLCPCB outputs: Gerbers + drill (`gerbers_JLCPCB.zip`), `BOM_JLCPCB.csv`, `CPL_JLCPCB.csv`. Generated to show the design is complete; not sent to a fab |
 | `barnowl-lp/scripts/generate_fab.py` | Regenerates `fabrication/` |
 | `barnowl-lp/renders/` | 3D renders and the schematic as PDF |
 | `barnowl-lp/verification/pcb/` | kicad-verify requirements, critical pins, approved footprints, waivers |
@@ -69,12 +72,11 @@ diode on VBUS.
 
 Rough figure from the board's part count, not a quote: about **USD 25 for 5
 assembled boards** at JLCPCB (PCB ~2, parts ~14, assembly ~9), before shipping
-and extended-part fees. Quote it on jlcpcb.com with the files above before
-ordering.
+and extended-part fees. No order is planned, so it has not been quoted.
 
 ## Review guide
 
-Before ordering, check in this order:
+When the board is finished, run kicad-verify again and check in this order:
 
 1. **Schematic** (`renders/barnowl-lp-schematic.pdf`) against [DESIGN.md](DESIGN.md):
    power path (D1, Q1, R3), charger (U1, R4), regulator (U2), switched rail (Q4, R14).
@@ -88,5 +90,6 @@ Before ordering, check in this order:
 8. Record the sign-offs: `kicadverify signoff HUM-POL-001 --by <name>` (and
    HUM-FIT-001, HUM-CPL-001, HUM-PROTO-001 after the prototype).
 
-The firmware for this board drives GPIO25 low at boot to power the OLED, the
-I2C pull-ups and the DHT11 (BO-C2).
+The firmware runs on the devkit. Support for this board's switched rail
+(GPIO25 low at boot powers the OLED, the I2C pull-ups and the DHT11) is kept
+apart in BO-C2 until the board is built.
