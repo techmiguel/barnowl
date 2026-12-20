@@ -40,7 +40,7 @@ use esp_backtrace as _;
 use esp_hal::analog::adc::{Adc, AdcConfig, Attenuation};
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
-use esp_hal::gpio::Flex;
+use esp_hal::gpio::{Flex, Level, Output};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::rng::Rng;
 use esp_hal::rtc_cntl::{Rtc, sleep::TimerWakeupSource};
@@ -144,6 +144,13 @@ async fn main(spawner: Spawner) -> ! {
         stats.boot_count,
         history.len()
     );
+
+    // ---- switched peripheral rail ---------------------------------------
+    // barnowl-lp board: GPIO25 low powers the OLED, the I2C pull-ups and the
+    // DHT11; in deep sleep the pin floats and a pull-up turns the rail off.
+    // Unconnected on the Ideaspark devkit.
+    let _periph_en = Output::new(peripherals.GPIO25, Level::Low);
+    Delay::new().delay_millis(board::PERIPH_POWER_UP_MS);
 
     // ---- I2C bus ---------------------------------------------------------
     let mut i2c = I2c::new(

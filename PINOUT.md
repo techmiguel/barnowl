@@ -19,6 +19,7 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
 | Battery voltage | **GPIO34** | ADC1_CH6, input only | 100 kΩ / 100 kΩ divider + 100 nF to GND |
 | Button (reserved) | **GPIO33** | input, pull-up | To GND; not used by firmware 0.1 |
 | Status LED | **GPIO2** | output | On-board LED on many devkits; not used yet |
+| Peripheral power (barnowl-lp) | **GPIO25** | output, active low | Driven low at boot; switches the OLED, I2C pull-ups and DHT11 on the barnowl-lp board; unconnected on the devkit |
 | UART0 TX | **GPIO1** | output | Logs at 115200 |
 | UART0 RX | **GPIO3** | input | Free for a future bench command |
 | 5 V | **VIN/5V** | power | USB or boost from the cell |
