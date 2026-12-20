@@ -61,6 +61,7 @@ Accepted deviations (`verification/pcb/waivers.yaml`), all pending Migue's revie
 |---|---|---|
 | CIR-POL-001 | D2 "reversed" | Charge LED from VBUS into MCP73831 STAT (open drain): correct |
 | PCB-ERC-001 | BMP280 SDO on GND | On purpose, I2C address 0x76 |
+| PCB-ERC-001 | Local labels `+3V3` and `GND` next to power symbols | Only the newer KiCad 10 in CI reports it; netlist and PCB have one `+3V3` and one `GND` net |
 | FAB-DFM-001 | WROOM-32E thermal vias, 0.15 mm ring | GND vias inside the module pad; confirm with JLCPCB |
 | FAB-CPL-001 | U3 and J1 placement origin | Footprint origin is not the pad centroid; confirm in the JLCPCB preview |
 
