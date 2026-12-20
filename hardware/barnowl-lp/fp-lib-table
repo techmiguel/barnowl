@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+
+  (lib (name "barnowl") (type "KiCad") (uri "${KIPRJMOD}/barnowl.pretty") (options "") (descr "")))
