@@ -33,6 +33,15 @@ dropped support for revisions below v3.0. This firmware therefore uses
 shipped by `espflash` 4.x also requires rev3.0; flash with **espflash 3.3** (or
 supply a bootloader built for rev1). See section 3.
 
+**ESP32 rev 3 (barnowl-lp board, ESP32-WROOM-32E).** The same build and the
+same espflash 3.3 image also target rev 3 silicon: esp-hal 0.23 and its
+bootloader support every revision, so one image serves both boards. On rev 3
+alone, espflash 4.x and esp-hal 1.x become possible; that migration is not done,
+because it would drop the rev 1 devkit. The barnowl-lp board adds one pin:
+GPIO25, driven low at boot, powers the OLED, the I2C pull-ups and the DHT11
+(see [hardware/DESIGN.md](hardware/DESIGN.md)). On the devkit GPIO25 is
+unconnected. Not yet tested on rev 3 hardware.
+
 Full pinout: **[PINOUT.md](PINOUT.md)**.
 
 ---
