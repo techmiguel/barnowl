@@ -11,7 +11,7 @@
 
 use core::cell::UnsafeCell;
 
-use barnowl_core::config::{CONFIG_LEN, Config};
+use barnowl_core::config::{CONFIG_LEN, Config, STATS_CARRY_LEN, Stats};
 use barnowl_core::sample::crc16_ccitt;
 
 const MAGIC: u32 = 0x424E_5031; // "BNP1"
@@ -121,5 +121,42 @@ pub fn time_was_synced() -> bool {
     critical_section::with(|_| unsafe {
         let data = &*SYNCED.0.get();
         u32::from_le_bytes([data[0], data[1], data[2], data[3]]) == SYNC_MAGIC
+    })
+}
+
+// Statistics carried across deep sleep. In battery mode every wake is a fresh
+// boot, and the flash state is written at most once per hour and only before
+// the radio starts, so the counters and the awake-time average of the wakes in
+// between live here. A power loss falls back to the last flash copy.
+const STATS_CARRY_MAGIC: u32 = 0x424E_4331; // "BNC1"
+const STATS_CARRY_TOTAL: usize = 4 + STATS_CARRY_LEN;
+
+#[repr(C, align(4))]
+struct StatsCell(UnsafeCell<[u8; STATS_CARRY_TOTAL]>);
+
+unsafe impl Sync for StatsCell {}
+
+#[unsafe(link_section = ".rtc_slow.persistent")]
+static STATS: StatsCell = StatsCell(UnsafeCell::new([0; STATS_CARRY_TOTAL]));
+
+/// Keep `stats` and the time of the last flash save until the next boot.
+pub fn store_stats(stats: &Stats, last_saved: u32) {
+    let encoded = stats.encode_carry(last_saved);
+    critical_section::with(|_| unsafe {
+        let data = &mut *STATS.0.get();
+        data[0..4].copy_from_slice(&STATS_CARRY_MAGIC.to_le_bytes());
+        data[4..].copy_from_slice(&encoded);
+    });
+}
+
+/// The statistics carried from the previous boot, if RTC memory still holds a
+/// valid copy.
+pub fn carried_stats() -> Option<(Stats, u32)> {
+    critical_section::with(|_| unsafe {
+        let data = &*STATS.0.get();
+        if u32::from_le_bytes([data[0], data[1], data[2], data[3]]) != STATS_CARRY_MAGIC {
+            return None;
+        }
+        Stats::decode_carry(&data[4..])
     })
 }

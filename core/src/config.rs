@@ -13,6 +13,10 @@ pub const CONFIG_VERSION: u8 = 1;
 pub const CONFIG_LEN: usize = 160;
 pub const STATS_MAGIC: u32 = 0x5354_4131; // "STA1"
 pub const STATS_LEN: usize = 32;
+/// Statistics plus the time of the last flash save, carried across deep sleep.
+pub const STATS_CARRY_LEN: usize = STATS_LEN + 4 + 2;
+/// Statistics are written to flash at most this often.
+pub const STATS_SAVE_INTERVAL_S: u32 = 3600;
 
 pub const SSID_MAX: usize = 32;
 pub const PASS_MAX: usize = 64;
@@ -279,6 +283,56 @@ impl Stats {
             .total_awake_s
             .saturating_add(awake_ms.saturating_add(500) / 1000);
     }
+
+    /// Whether the statistics are due to be written to flash.
+    ///
+    /// `last_saved` is the wall-clock time of the last flash write, or 0 if it
+    /// is unknown (first boot after power-up). A clock that moved backwards
+    /// also counts as due, so a time correction cannot postpone the save.
+    pub fn save_due(now: u32, last_saved: u32) -> bool {
+        last_saved == 0 || now < last_saved || now - last_saved >= STATS_SAVE_INTERVAL_S
+    }
+
+    /// Encode the statistics and the time of the last flash save for RTC slow
+    /// memory, which survives deep sleep but not a power loss.
+    pub fn encode_carry(&self, last_saved: u32) -> [u8; STATS_CARRY_LEN] {
+        let mut out = [0u8; STATS_CARRY_LEN];
+        out[..STATS_LEN].copy_from_slice(&self.encode());
+        out[STATS_LEN..STATS_LEN + 4].copy_from_slice(&last_saved.to_le_bytes());
+        let crc = crc16_ccitt(&out[..STATS_LEN + 4]);
+        out[STATS_LEN + 4..].copy_from_slice(&crc.to_le_bytes());
+        out
+    }
+
+    pub fn decode_carry(bytes: &[u8]) -> Option<(Self, u32)> {
+        if bytes.len() < STATS_CARRY_LEN {
+            return None;
+        }
+        let crc = u16::from_le_bytes([bytes[STATS_LEN + 4], bytes[STATS_LEN + 5]]);
+        if crc16_ccitt(&bytes[..STATS_LEN + 4]) != crc {
+            return None;
+        }
+        let stats = Self::decode(&bytes[..STATS_LEN])?;
+        let last_saved = u32::from_le_bytes([
+            bytes[STATS_LEN],
+            bytes[STATS_LEN + 1],
+            bytes[STATS_LEN + 2],
+            bytes[STATS_LEN + 3],
+        ]);
+        Some((stats, last_saved))
+    }
+
+    /// Choose between the statistics in flash and the copy carried in RTC
+    /// memory. The carried copy is newer unless the flash one has seen more
+    /// boots. Without a usable carried copy the last save time is unknown.
+    pub fn pick(flash: Self, carried: Option<(Self, u32)>) -> (Self, u32) {
+        match carried {
+            Some((stats, last_saved)) if stats.boot_count >= flash.boot_count => {
+                (stats, last_saved)
+            }
+            _ => (flash, 0),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -358,5 +412,77 @@ mod tests {
         assert_eq!(decoded.boot_count, 7);
         assert_eq!(decoded.awake_ms_ema, 2125);
         assert_eq!(decoded.total_awake_s, 5);
+    }
+
+    #[test]
+    fn stats_carry_roundtrips_and_rejects_corruption() {
+        let stats = Stats {
+            boot_count: 41,
+            awake_ms_ema: 3900,
+            ..Stats::default()
+        };
+        let mut carry = stats.encode_carry(1_800_000_000);
+        assert_eq!(Stats::decode_carry(&carry), Some((stats, 1_800_000_000)));
+        carry[STATS_LEN] ^= 1;
+        assert_eq!(Stats::decode_carry(&carry), None);
+        assert_eq!(Stats::decode_carry(&[0u8; STATS_CARRY_LEN]), None);
+    }
+
+    #[test]
+    fn carried_stats_win_unless_flash_has_seen_more_boots() {
+        let flash = Stats {
+            boot_count: 10,
+            ..Stats::default()
+        };
+        let carried = Stats {
+            boot_count: 12,
+            ..Stats::default()
+        };
+        assert_eq!(Stats::pick(flash, Some((carried, 5))), (carried, 5));
+        assert_eq!(Stats::pick(carried, Some((flash, 5))), (carried, 0));
+        assert_eq!(Stats::pick(flash, None), (flash, 0));
+    }
+
+    /// A station in battery mode reboots on every wake. The statistics must
+    /// still accumulate across wakes and reach flash about once per hour.
+    #[test]
+    fn deep_sleep_wakes_accumulate_and_save_hourly() {
+        let interval = 300u32;
+        let mut flash = Stats::default();
+        let mut rtc: Option<[u8; STATS_CARRY_LEN]> = None;
+        let mut flash_writes = 0;
+        let start = 1_800_000_000u32;
+        for wake in 0..36u32 {
+            let now = start + wake * interval;
+            let carried = rtc.as_ref().and_then(|bytes| Stats::decode_carry(bytes));
+            let (mut stats, mut last_saved) = Stats::pick(flash, carried);
+            stats.boot_count += 1;
+            if Stats::save_due(now, last_saved) {
+                flash = stats;
+                last_saved = now;
+                flash_writes += 1;
+            }
+            // Every third wake publishes and stays up about 11 s.
+            stats.note_awake(if wake % 3 == 0 { 11_000 } else { 400 });
+            rtc = Some(stats.encode_carry(last_saved));
+        }
+        let (stats, _) = Stats::pick(flash, rtc.as_ref().and_then(|b| Stats::decode_carry(b)));
+        assert_eq!(stats.boot_count, 36);
+        assert_eq!(flash_writes, 3);
+        assert_eq!(flash.boot_count, 25);
+        // The average sits between a quiet wake and a publishing wake.
+        assert!(
+            (2000..6000).contains(&stats.awake_ms_ema),
+            "ema was {}",
+            stats.awake_ms_ema
+        );
+    }
+
+    #[test]
+    fn save_is_due_hourly_and_after_a_clock_step_back() {
+        assert!(Stats::save_due(1_800_000_000, 0));
+        assert!(!Stats::save_due(1_800_003_599, 1_800_000_000));
+        assert!(Stats::save_due(1_800_003_600, 1_800_000_000));
+        assert!(Stats::save_due(1_799_999_000, 1_800_000_000));
     }
 }

@@ -20,10 +20,12 @@ on the 10 A / mA range before moving to µA).
   published. It includes the Wi-Fi association, DHCP and SNTP of that wake, but
   **not** the 8 s HTTP window that follows, nor the ROM and second-stage
   bootloader before `main`. A publishing wake therefore lasts about
-  `awake_ms + 8000` ms, and the wakes without radio are much shorter. The
-  firmware model applies one `awake_ms` and one `awake_current_ma` to every
-  wake, so it is only a first approximation; the measured-input model below
-  separates the two kinds of wake.
+  `awake_ms + 8000` ms, and the wakes without radio are much shorter.
+- The station's own `autonomy_days` uses a moving average of whole wakes,
+  from `main` to deep sleep: publishing wakes with their HTTP window and
+  quiet wakes alike. It is still one average length and one
+  `awake_current_ma` for every wake, so it is only a first approximation; the
+  measured-input model below separates the two kinds of wake.
 - `battery.percent` comes from a piecewise Li-ion curve declared at ±10 %. A
   drop of a few percent says almost nothing; the devkit at ~20 mA drains about
   1 %/h of a 2000 mAh cell, which is plenty over 72 h.
@@ -85,7 +87,8 @@ python3 tools/barnowl_autonomy.py bench/barnowl-72h.csv \
 It prints, as average current and days from a full cell:
 
 - **firmware model**: README section 7 with the currents stored in `Config`
-  and the logged `awake_ms`; this is what the station shows;
+  and the logged `awake_ms`. The station's own figure uses a moving average
+  of whole wakes instead (next line), so the two can differ;
 - **station autonomy_days / percent**: the station's own estimate scaled to a
   full cell;
 - **measured-input model**: the duty cycle with the currents and wake lengths

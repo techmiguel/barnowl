@@ -7,7 +7,9 @@ for the report. The report itself is a copy of
 [`YYYY-MM-DD-sensor-bateria.md`](YYYY-MM-DD-sensor-bateria.md).
 
 **Status: protocol only.** It was written from the firmware source on `main`
-at `0e1ad92` (21 Dec 2026). Nothing in it has been run on hardware yet. Every
+at `0e1ad92` (21 Dec 2026) and updated for the firmware fixes of BO-F1
+(configuration in battery mode, awake-time statistics, mold coverage and the
+bench-mode history). Nothing in it has been run on hardware yet. Every
 "expected" value below is what the code says should happen; the test is there
 to find out whether it does.
 
@@ -85,14 +87,16 @@ Consequences for the test:
 
 - **Do the sensor, cold, mold, health and Wi-Fi tests in bench mode** (USB, no
   cell), where the API answers all the time.
-- **Change the configuration only in bench mode.** In battery mode the station
-  answers `POST /api/v1/config` with `{"saved":true,"restart":true}`, but the
-  change is queued and never applied: only the bench loop reads that queue
-  (`net::poll_setup()` is called in the bench branch only). See section 4.
-- **Do not set `power=2`.** Once in forced battery mode, the API can no longer
-  change the configuration (previous point), and removing the cell does not
-  return to bench mode. The only way back is erasing the `storage` partition
-  (section 6), which also erases the journal and the Wi-Fi credentials.
+- **Prefer changing the configuration in bench mode**, where the API answers
+  all the time. In battery mode a `POST /api/v1/config` is applied too, but
+  only if it arrives during a publish window: at the end of the ~8 s HTTP
+  window the station stages the change and reboots, and the next boot writes
+  it to flash before the radio starts.
+- **Avoid `power=2`.** In forced battery mode removing the cell does not
+  return to bench mode; the way back is a `POST power=0` (or `power=1`) caught
+  during a publish window (every 3rd wake by default). If no window can be
+  caught, the last resort is erasing the `storage` partition (section 6),
+  which also erases the journal and the Wi-Fi credentials.
 - The interval in battery mode is never shorter than **60 s**:
   `effective_interval_s()` clamps to 60 s even if `interval` is set to 10.
 
@@ -104,7 +108,7 @@ with the default configuration:
 | Alert (`id`) | Fires when | Clears when | Banner on the OLED | Bit in `alerts` |
 |---|---|---|---|---|
 | `rain` (lluvia) | pressure drop ≥ 1.5 hPa between the first and last valid samples of the last 3 h, **only if** there are ≥ 4 samples spanning ≥ 2.1 h (70 % of the window) | drop < 0.8 hPa | `! LLUVIA PROBABLE` | 1 |
-| `mold` (moho) | mean humidity of the valid samples in the last 6 h ≥ 70 %, with **≥ 4 samples** (no coverage requirement) | mean < 65 % | `! RIESGO DE MOHO` | 2 |
+| `mold` (moho) | mean humidity of the valid samples in the last 6 h ≥ 70 %, **only if** there are ≥ 4 samples spanning ≥ 4.2 h (70 % of the window) | mean < 65 % | `! RIESGO DE MOHO` | 2 |
 | `cold` (frio) | latest valid temperature ≤ 3.0 °C | temperature > 5.0 °C | `! FRIO EXTREMO` | 4 |
 | `self` (estado) | the reading is incomplete (temperature, humidity or pressure missing) **or** battery ≤ 15 % | sensor complete and battery > 15 % | `! REVISAR ESTACION` | 8 |
 
@@ -125,27 +129,32 @@ with the default configuration:
 
 ### 3.3 The RAM history in bench mode
 
-The history ring holds the newest **288 samples**. In battery mode that is
-24 h at 300 s. In bench mode the loop adds a sample every 5 s, so the ring
-covers only the last **24 min**. This changes two alerts in bench mode:
+The history ring holds the newest **288 samples**: 24 h at 300 s. In bench
+mode the loop measures every 5 s, but it keeps history entries one interval
+apart (`History::record`): the newest entry is replaced by each new reading
+until it is one interval newer than the entry before it, and only then is a
+new entry added. The ring therefore covers 24 h in bench mode too, the
+newest entry is always the latest reading, and the alerts use the same
+windows as in battery mode:
 
-- **Rain can never fire in bench mode:** it needs samples spanning 2.1 h.
-- **Mold looks at the last ~24 min instead of 6 h.** A host simulation of
-  the bench loop (5 s samples, default thresholds) gives: 24 min at 50 % then
-  80 % → mold fires after **about 16 min**; then 60 % → it clears after about
-  **18 min**. Booting straight into a humid box fires it after 4 samples
-  (20 s), because the mean needs only 4 samples.
+- **Rain can fire in bench mode**, after the same 2.1 h of coverage as in
+  battery mode.
+- **Mold uses the real 6 h window**, with 70 % coverage. A host simulation of
+  the bench loop (5 s readings, 300 s spacing, default thresholds) gives:
+  7 h at 50 % then 80 % → mold fires after **about 3 h 55 min**; then 60 % →
+  it clears after about **4 h 25 min**. Booting straight into an 80 % box
+  fires it after about **4 h 10 min** (the window needs 4.2 h of samples).
+  At 90 % after the dry period it fires after about **2 h 55 min**.
 
-So the mold test needs **no test build**: bench mode already shortens the
-window. A build with a shorter `mold_window_s` is not needed and the defaults
-must not change for this test.
+The mold test is therefore a test of several hours in bench mode. Do not
+shorten `mold_window_s` for it; the defaults must not change for this test.
 
 ### 3.4 Stale samples
 
 `stale` in `/api/v1/history` is purely age-based (`Sample::is_stale`): a
 sample is stale when it is older than `2 × interval_s + 60` seconds, where
-`interval_s` is the one reported in `power.interval_s` (300 s by default, even
-in bench mode where samples are 5 s apart). With the defaults, **any sample
+`interval_s` is the one reported in `power.interval_s` (300 s by default; in
+bench mode history entries are also one interval apart, section 3.3). With the defaults, **any sample
 older than 660 s is stale**, whether or not the network was down when it was
 measured. The test checks that the station keeps measuring during an outage
 (no gap in `ts`) and that old samples are flagged; it cannot tell "measured
@@ -177,17 +186,19 @@ and ≤ 12 % battery.
 
 ## 4. Differences between the code and the documentation
 
-Found while reading the code for this protocol. None of them is fixed here;
-they are for the owner to decide.
+Found while reading the code for this protocol. Points 1 to 3 are fixed in
+the firmware by BO-F1 (host tests only, not yet checked on a board); the rest
+are for the owner to decide.
 
-1. **Configuration changes are lost in battery mode.** `POST /api/v1/config`
-   returns `saved: true` but only the bench loop applies queued changes. The
-   README says the change is staged and the station reboots.
-2. **Mold has no coverage check.** The README says every window needs 70 %
-   coverage; in the code only rain (pressure) does. Mold fires after 4 humid
-   samples if the rest of the 6 h window is empty.
-3. **Bench mode compresses the windows** to the 24 min held in RAM (section
-   3.3). The README does not say so.
+1. **Fixed by BO-F1: configuration changes were lost in battery mode.**
+   `POST /api/v1/config` returned `saved: true` but only the bench loop
+   applied queued changes. Battery mode now stages the change at the end of
+   the HTTP window and reboots, as the README says.
+2. **Fixed by BO-F1: mold had no coverage check.** It fired after 4 humid
+   samples if the rest of the 6 h window was empty. It now needs 70 %
+   coverage, like rain.
+3. **Fixed by BO-F1: bench mode compressed the windows** to the 24 min held
+   in RAM. The bench history now keeps one entry per interval (section 3.3).
 4. **`stale` is age only** (section 3.4); the README's wording ("measured while
    the network was gone") reads as more than the code checks.
 5. **The network state is set once per boot.** After the Wi-Fi drops, the
@@ -331,24 +342,23 @@ of the OLED with the banner and after it clears.
 
 ### 5.6 Mold alert
 
-Bench mode. Let the sensor dry after the cold test (humidity back to room
-level) so the first samples of the window are dry.
+Bench mode, with the real 6 h window (section 3.3). Plan for most of a day:
+about 6 h of dry air, about 4 h in the humid box and about 4–5 h for the
+alert to clear. Do not reset the board during the test, because a reset
+leaves only one history entry per boot from before it.
 
-1. Leave the station 25 min in room air so the 24 min RAM ring (section 3.3)
-   is full of dry samples. Note the mean humidity.
+1. Let the sensor dry after the cold test and leave the station in room air
+   for 6 h so the window is full of dry samples. Note the mean humidity.
 2. Put the breakout in the humid box with the damp cloth, not touching it.
    Aim for 75–90 %RH; above 99 % the AHT20 is treated as saturated and, if a
    DHT11 is fitted, the DHT11 takes over humidity.
-3. Watch every 30 s. Expected: `! RIESGO DE MOHO` when the mean of the
-   samples in the ring reaches 70 % (about 16 min from 50 % to 80 % in the
-   host simulation), `alerts=0010`, `"id":"mold"` active.
+3. Watch every 5 min (`--every 300` is enough). Expected: `! RIESGO DE MOHO`
+   when the mean of the last 6 h reaches 70 % (about 3 h 55 min from 50 % to
+   80 % in the host simulation, about 2 h 55 min at 90 %), `alerts=0010`,
+   `"id":"mold"` active. It must not fire in the first 4.2 h after a reboot,
+   whatever the humidity.
 4. Take the sensor out. Expected: the alert clears when the mean falls below
-   65 % (about 18 min from 80 % to 60 % in the host simulation).
-
-This is the bench-mode behaviour (24 min window). The 6 h behaviour needs
-battery mode, where samples are 300 s apart. It is optional here; if it is
-done (section 5.10 set-up, humid box for 6 h), note that with the current code
-it can fire before 6 h (section 4, point 2).
+   65 % (about 4 h 25 min from 80 % to 60 % in the host simulation).
 
 Keep: the `.jsonl`, onset and clear times with the humidity at each, and a
 photo of the banner.
@@ -389,7 +399,8 @@ Bench mode.
 4. Switch the Wi-Fi back on. The station reconnects on its own (the Wi-Fi
    task retries every 5 s). Note how long it takes for `/healthz` to answer.
 5. Take a snapshot with `--hours 1`. Expected: samples continue through the
-   outage without a gap in `ts` (one every 5 s, up to the 24 min ring), and
+   outage without a gap in `ts` (one every 300 s, the newest one refreshed
+   every 5 s), and
    every sample older than 660 s has `"stale": true`, including those measured
    before the outage (section 3.4).
 
@@ -448,27 +459,32 @@ expected percent.
    `battery.days_left` and `power.autonomy_days`.
 4. To leave battery mode: disconnect the cell from the divider. Every wake is
    a fresh boot, so the next wake (or a reset) finds no cell and starts in
-   bench mode, with the API up all the time. Changing
-   the configuration while in battery mode does not work (section 4, point 1).
+   bench mode, with the API up all the time. A configuration change posted
+   during a publish window is applied after that window, with a reboot
+   (section 3.1).
 
 Keep: the `awake_ms` values, the log of two or three wakes, and a photo of the
 OLED during a wake.
 
 ### 5.11 Rain alert (optional)
 
-Rain cannot fire in bench mode (section 3.3). Two ways to see it:
+Rain needs 2.1 h of history in the 3 h window, in bench mode as in battery
+mode (section 3.3). Two ways to see it:
 
-- **Weather:** in battery mode with the default 300 s interval for a day,
-  hoping for a front. Note the weather station's pressure trend alongside.
-- **Altitude step:** in battery mode, leave the station at one height for at
-  least 3 h, then carry it up about 18 m (5–6 floors, ≈ 2.1 hPa less) and
-  leave it there. In the host simulation the alert fires on the first wake
-  after the step. Bringing it back down clears it. Weather changes during the
-  test add to or subtract from the step: note the weather station's pressure.
+- **Weather:** in bench or battery mode with the default 300 s interval for a
+  day, hoping for a front. Note the weather station's pressure trend
+  alongside.
+- **Altitude step:** leave the station at one height for at least 3 h, then
+  carry it up about 18 m (5–6 floors, ≈ 2.1 hPa less) and leave it there. In
+  bench mode this needs USB power that moves with it (a power bank). The
+  alert should fire right after the step (within about 10 s in bench
+  mode, on the first wake in battery mode). Bringing it back down clears it.
+  Weather changes during the test add to or subtract from the step: note the
+  weather station's pressure.
 
 The rule itself is covered by host tests in `core` (`rain_needs_a_sustained_three_hour_drop`,
 `stable_pressure_does_not_trigger_rain`, `rain_hysteresis_keeps_the_banner_after_the_drop_slows`,
-`pressure_drop_needs_coverage`).
+`rain_can_fire_in_bench_mode`, `pressure_drop_needs_coverage`).
 
 ## 6. Restore the defaults
 
