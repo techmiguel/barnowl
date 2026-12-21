@@ -290,6 +290,8 @@ are for the owner to decide.
 8. **Wi-Fi failures erase the credentials.** In bench mode, a boot that gets
    no IP in 20 s erases them at once; in battery mode, 6 failed publish
    attempts in a row do (90 min with the defaults). Relevant to section 5.8.
+   Fixed after 0.4.0 by BO-F4 (not yet checked on a board): the network is
+   kept and tried again after 10 min or on a reset.
 9. **Partial sensor and the API:** when one channel is missing, the OLED still
    shows the channels that work, but `/api/v1/now` reports all three as `null`
    (it filters on the complete-reading flag).
@@ -297,6 +299,11 @@ are for the owner to decide.
     never reach 3.0 °C; use gel packs or the freezer (section 5.5).
 11. `altitude_m` and `display_secs` exist in the configuration but the
     firmware does not use them. Pressure is always absolute station pressure.
+12. **A stuck AHT20 can show 100 %RH.** In 0.4.0 the DHT11 backup is probed
+    once per boot; if that read is lost, an AHT20 with a saturated humidity
+    channel is reported as 100 % and would raise `mold`. Before section 5.6,
+    check that the humidity is not 100 %. Fixed after 0.4.0 by BO-F4 (not yet
+    checked on a board).
 
 ## 5. Procedure
 
