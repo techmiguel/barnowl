@@ -51,9 +51,30 @@ kicadverify verify hardware/barnowl-lp --gate fab
 ```
 
 CI runs the same gate (`.github/workflows/hw-verify.yml`) on changes under
-`hardware/`. Locally on 2026-12-19: ERC 0 errors, DRC 0 errors and 0 unconnected,
-fab gate PASS (34 requirements verified, 1 failed outside the gate: the AHT20
-footprint has no 3D model).
+`hardware/`. Locally on 2026-12-21 with KiCad 10.0.9: ERC 0 errors (3 warnings,
+waived), DRC 0 errors, 78 warnings and 0 unconnected. Fab gate:
+
+| kicad-verify | Applicable | Verified | Failed | Fab gate |
+|---|---|---|---|---|
+| v0.6.0 (pinned in CI) | 46 | 34 | 1 | PASS |
+| main `d04d2d2` (reports 0.8.0) | 51 | 39 | 1 | PASS |
+
+The failed requirement is outside the gate: the AHT20 footprint has no 3D model.
+The tagged v0.8.0 still blocks on PCB-DRILL-001 for the USB-C shell slots, a
+false positive (slot compared crosswise with its pad) fixed on kicad-verify main
+after that tag. Keep the CI pin on v0.6.0 until a release includes the fix.
+
+Fixed after the first run with the newer checks (2026-12-21):
+
+- U7 (BMP280): one corner mark of the KiCad library footprint ran 0.025 mm into
+  pad 5 (PCB-SILK-001 and KiCad's own DRC). Moved to the corner, like the other
+  three.
+- `/USB_DN` had one track segment drawn twice; the duplicate counted 0.27 mm of
+  extra length and put the pair 1.54 mm out of match (PCB-USB-001, limit 1.5 mm).
+  Removed; copper unchanged, the pair is now 1.27 mm apart.
+- Gerbers and drill files regenerated with `scripts/generate_fab.py` (KiCad
+  10.0.9): the top silkscreen moves the mark and the top copper drops the second
+  stroke of the duplicate; the rest only changes the date. BOM and CPL unchanged.
 
 Accepted deviations (`verification/pcb/waivers.yaml`), all pending Migue's review:
 
@@ -63,10 +84,14 @@ Accepted deviations (`verification/pcb/waivers.yaml`), all pending Migue's revie
 | PCB-ERC-001 | BMP280 SDO on GND | On purpose, I2C address 0x76 |
 | PCB-ERC-001 | Local labels `+3V3` and `GND` next to power symbols | Only the newer KiCad 10 in CI reports it; netlist and PCB have one `+3V3` and one `GND` net |
 | FAB-DFM-001 | WROOM-32E thermal vias, 0.15 mm ring | GND vias inside the module pad; confirm with JLCPCB |
-| FAB-CPL-001 | U3 and J1 placement origin | Footprint origin is not the pad centroid; confirm in the JLCPCB preview |
+| FAB-CPL-001 | U3 and J1 placement origin | Footprint origin is not the pad centroid; confirm in the JLCPCB preview. Needed by v0.6.0 only: the newer check passes both, so they show as stale there |
+| PCB-SILK-001 | U4 pin-1 mark "over" pad 1 | False positive of kicad-verify: the footprint rotation is added twice to the pad angle; the mark is 0.27 mm from the pad and KiCad DRC agrees |
 
-Not checked: the 79 DRC warnings are silkscreen overlaps and clipping
-(cosmetic); no fiducials; no ESD
+Not checked: the 78 DRC warnings are silkscreen (41 reference designators over
+pads of nearby parts, 35 overlaps, 2 clipped at the edge) and 3 footprints that
+differ from the installed library. The Gerbers are plotted with the solder mask
+subtracted, so those references print cut where they cross a pad; moving them
+is cosmetic and left for when the board is finished. No fiducials; no ESD
 diode on VBUS.
 
 ## Cost (estimated)
