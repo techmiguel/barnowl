@@ -18,6 +18,7 @@ use barnowl_core::alerts::{ALERT_INFOS, Alerts};
 use barnowl_core::battery::PowerMode;
 use barnowl_core::config::Config;
 use barnowl_core::fmt as bfmt;
+use barnowl_core::http as bhttp;
 use barnowl_core::sample::Sample;
 use barnowl_core::trend::Trend;
 use critical_section::Mutex;
@@ -382,10 +383,9 @@ async fn read_request(socket: &mut TcpSocket<'_>, buffer: &mut [u8]) -> Result<u
             return Ok(length);
         }
         length += read;
-        if buffer[..length]
-            .windows(4)
-            .any(|window| window == b"\r\n\r\n")
-        {
+        // The head and the body may arrive in separate segments: wait for
+        // the whole body that Content-Length announces.
+        if bhttp::request_complete(&buffer[..length]) {
             return Ok(length);
         }
     }
@@ -594,7 +594,9 @@ fn setup_page(_state: &AppState) -> String {
 }
 
 fn setup_post(state: &AppState, body: &str) -> Response {
-    let fields = parse_form(body);
+    let Some(fields) = parse_form(body) else {
+        return text_response(400, "text/plain", "bad form encoding");
+    };
     let ssid = field(&fields, "ssid").cloned().unwrap_or_default();
     let password = field(&fields, "pass").cloned().unwrap_or_default();
     if ssid.is_empty() {
@@ -620,7 +622,9 @@ fn setup_post(state: &AppState, body: &str) -> Response {
 }
 
 fn config_post(state: &AppState, body: &str) -> Response {
-    let fields = parse_form(body);
+    let Some(fields) = parse_form(body) else {
+        return text_response(400, "text/plain", "bad form encoding");
+    };
     let mut config = state.config;
     if let Some(value) = field(&fields, "interval").and_then(|value| value.parse::<u16>().ok()) {
         config.interval_s = value;
@@ -827,7 +831,7 @@ fn config_json(config: &Config) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
-        "{{\"interval_s\":{},\"publish_every\":{},\"tz_offset_min\":{},\"power_override\":{},\"capacity_mah\":{},\"sleep_current_ua\":{},\"awake_current_ma\":{},\"ssid\":\"{}\",\"thresholds\":{{\"rain_drop_hpa\":{:.1},\"mold_rh\":{},\"cold_c\":{:.1},\"low_battery_pct\":{}}}}}",
+        "{{\"interval_s\":{},\"publish_every\":{},\"tz_offset_min\":{},\"power_override\":{},\"capacity_mah\":{},\"sleep_current_ua\":{},\"awake_current_ma\":{},\"ssid\":\"",
         config.interval_s,
         config.publish_every,
         config.tz_offset_min,
@@ -835,7 +839,12 @@ fn config_json(config: &Config) -> String {
         config.capacity_mah,
         config.sleep_current_ua,
         config.awake_current_ma,
-        config.ssid_str(),
+    );
+    // A network name may hold quotes or backslashes.
+    let _ = bhttp::write_json_str(&mut out, config.ssid_str());
+    let _ = write!(
+        out,
+        "\",\"thresholds\":{{\"rain_drop_hpa\":{:.1},\"mold_rh\":{},\"cold_c\":{:.1},\"low_battery_pct\":{}}}}}",
         config.rain_drop_x10 as f32 / 10.0,
         config.mold_rh,
         config.cold_c_x10 as f32 / 10.0,
@@ -862,16 +871,18 @@ fn net_state_api(state: NetState) -> &'static str {
     }
 }
 
-fn parse_form(body: &str) -> Vec<(String, String)> {
+/// Decode a form body, or `None` if a field is not valid UTF-8 once decoded
+/// (storing it would give the station a network name that never answers).
+fn parse_form(body: &str) -> Option<Vec<(String, String)>> {
     let mut fields = Vec::new();
     for pair in body.split('&') {
         if pair.is_empty() {
             continue;
         }
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        fields.push((url_decode(key), url_decode(value)));
+        fields.push((url_decode(key)?, url_decode(value)?));
     }
-    fields
+    Some(fields)
 }
 
 fn field<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a String> {
@@ -881,46 +892,12 @@ fn field<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a String> {
         .map(|(_, value)| value)
 }
 
-fn url_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'+' => {
-                out.push(' ');
-                index += 1;
-            }
-            b'%' if index + 2 < bytes.len() => {
-                let high = hex(bytes[index + 1]);
-                let low = hex(bytes[index + 2]);
-                match (high, low) {
-                    (Some(high), Some(low)) => {
-                        out.push((high << 4 | low) as char);
-                        index += 3;
-                    }
-                    _ => {
-                        out.push('%');
-                        index += 1;
-                    }
-                }
-            }
-            byte => {
-                out.push(byte as char);
-                index += 1;
-            }
-        }
-    }
-    out
-}
-
-fn hex(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
+fn url_decode(text: &str) -> Option<String> {
+    // A decoded value is never longer than its encoded form.
+    let mut buffer = alloc::vec![0u8; text.len()];
+    bhttp::url_decode(text, &mut buffer)
+        .ok()
+        .map(|decoded| decoded.to_string())
 }
 
 #[embassy_executor::task]

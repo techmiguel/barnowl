@@ -22,6 +22,7 @@ pub mod config;
 pub mod dht11;
 pub mod fmt;
 pub mod history;
+pub mod http;
 pub mod sample;
 pub mod trend;
 
