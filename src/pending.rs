@@ -147,6 +147,14 @@ pub fn mark_synced(epoch: u32) {
     });
 }
 
+/// Forget the sync. RTC memory can outlive the clock in a short power cut, and
+/// the next deep-sleep wake must not trust a guessed time.
+pub fn clear_synced() {
+    critical_section::with(|_| unsafe {
+        (*SYNCED.0.get()).fill(0);
+    });
+}
+
 pub fn time_was_synced() -> bool {
     critical_section::with(|_| unsafe {
         let data = &*SYNCED.0.get();
