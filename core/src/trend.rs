@@ -65,6 +65,8 @@ pub fn classify(current: f32, reference: f32, deadband: f32) -> Trend {
 
 /// Compare `now` with a sample at least `window_s` old. If the history does not
 /// reach back half the window, the trend is unknown rather than invented.
+/// Samples older than twice the window are ignored: after days switched off, the
+/// journal still holds them, and they say nothing about the last hours.
 ///
 /// Only samples with a working sensor count: a failed read is stored with
 /// zeros, and comparing with it would draw an arrow from 0 C to the room.
@@ -81,7 +83,10 @@ fn trend_for(
     if latest.ts == 0 || !latest.sensor_ok() {
         return Trend::Unknown;
     }
-    let valid = |sample: &&crate::sample::Sample| sample.ts != 0 && sample.sensor_ok();
+    let oldest_ts = now.saturating_sub(window_s.saturating_mul(2));
+    let valid = |sample: &&crate::sample::Sample| {
+        sample.ts != 0 && sample.ts >= oldest_ts && sample.sensor_ok()
+    };
     let reference_ts = now.saturating_sub(window_s);
     let reference = history
         .iter_rev()
@@ -180,6 +185,24 @@ mod tests {
             ));
         }
         assert_eq!(pressure(&history, 1_000_000 + 12 * 900), Trend::Falling);
+    }
+
+    #[test]
+    fn samples_from_before_a_long_outage_are_never_a_reference() {
+        // Bench case: a week switched off, then 20 minutes of new samples.
+        let mut history = history_with(&[
+            (1_000_000, 27.0, 75.0, 1010.0),
+            (1_600_000, 25.9, 66.2, 1014.0),
+            (1_601_200, 25.9, 65.8, 1013.9),
+        ]);
+        let now = 1_601_200;
+        assert_eq!(temperature(&history, now), Trend::Unknown);
+        assert_eq!(humidity(&history, now), Trend::Unknown);
+        assert_eq!(pressure(&history, now), Trend::Unknown);
+        // Half a window of new samples is enough again.
+        history.push(sample(1_601_800, 26.5, 66.0, 1013.9));
+        assert_eq!(temperature(&history, 1_601_800), Trend::Rising);
+        assert_eq!(pressure(&history, 1_601_800), Trend::Unknown);
     }
 
     #[test]
