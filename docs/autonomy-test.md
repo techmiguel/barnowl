@@ -4,7 +4,7 @@ How to measure what the station really draws and how long a cell lasts, and
 how to compare that with the duty-cycle model in README section 5. Nothing in
 this file has been measured yet: every result below is **not yet measured**.
 
-**Firmware under test: the v0.4.0 release image**, flashed and checked as in
+**Firmware under test: the v0.4.1 release image**, flashed and checked as in
 [the bench protocol, section 5.2](tests/sensor-battery-protocol.md#52-flash-and-boot-log).
 Run this test after BO-T1 (the protocol's section 0 gives the order), with the
 defaults restored (protocol section 6: `interval_s` 300, `publish_every` 3,
@@ -93,7 +93,7 @@ On Windows (cmd), from the clone: `python tools\barnowl_log.py 192.168.1.50
 What the log should show with 0.4.0, row by row (the check list of the
 protocol's section 3.6):
 
-- `version` is `0.4.0` on every row.
+- `version` is `0.4.1` on every row.
 - `wakes` grows by `publish_every` between consecutive rows (3 in normal
   mode, 6 in eco), because every wake on the cell is a boot and only every third one
   publishes. A jump back means the station lost power and restarted from its
