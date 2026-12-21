@@ -21,6 +21,15 @@ jobs:
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy -p barnowl-core --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
       - run: cargo +stable test -p barnowl-core --target x86_64-unknown-linux-gnu
+      - name: Replay a synthetic day through the alert rules
+        run: |
+          {
+            echo "### Replay (core/examples/replay.rs)"
+            echo
+            echo '```'
+            cargo +stable run -q -p barnowl-core --example replay --target x86_64-unknown-linux-gnu
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   tools:
     name: Bench tools (Python ${{ matrix.python }})

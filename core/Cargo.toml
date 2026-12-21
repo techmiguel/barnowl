@@ -10,3 +10,7 @@ license = "MIT OR Apache-2.0"
 path = "src/lib.rs"
 
 [dependencies]
+
+[dev-dependencies]
+# Property tests only; the core itself stays dependency-free.
+proptest = "1.12"
