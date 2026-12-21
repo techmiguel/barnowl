@@ -146,7 +146,8 @@ the OLED and an onset time.
 - **Banner priority.** Station health > cold > rain > mold. The banner goes
   in the bottom strip, inverted, before any number.
 - **Trends.** Latest reading against one hour ago (three hours for pressure),
-  deadbands ±0.3 °C, ±2 %RH, ±0.3 hPa. A failed reading is never a reference.
+  deadbands ±0.3 °C, ±2 %RH, ±0.3 hPa. A failed reading is never a reference,
+  nor is one older than twice that time.
 - **Pressure** is absolute station pressure, shown in whole hPa: the declared
   error (±1 hPa) does not justify tenths. The API gives hundredths.
 - **Time.** SNTP (`pool.ntp.org`) when there is a network. Without it the last
@@ -288,7 +289,7 @@ or in the router.
 
 | Suite | Where | What |
 |---|---|---|
-| Unit tests (81) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
+| Unit tests (82) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
 | Property tests (18) | `core/tests/properties.rs` | Formats roundtrip and reject any single flipped bit, decoders never panic on arbitrary bytes, the ring keeps order, rising pressure never means rain, and restoring alerts from the journal on every wake matches a station that never sleeps |
 | Replay | `core/examples/replay.rs` | 24 synthetic hours through the rules, printed as the alert timeline |
 | Bench tools (15) | `tools/test_tools.py` | Logger, autonomy comparison and snapshot summary against a fake station |
