@@ -62,6 +62,10 @@ class Row:
     interval_s: Optional[int]
     awake_ms: Optional[int]
     autonomy_days: Optional[float]
+    # Station counters (firmware newer than 0.3.1): wakes since the statistics
+    # were created and the seconds spent awake in them, HTTP window included.
+    wakes: Optional[int] = None
+    total_awake_s: Optional[int] = None
 
 
 @dataclass
@@ -104,6 +108,8 @@ def load_rows(path: str) -> List[Row]:
                     interval_s=_int(record.get("interval_s", "")),
                     awake_ms=_int(record.get("awake_ms", "")),
                     autonomy_days=_float(record.get("autonomy_days", "")),
+                    wakes=_int(record.get("wakes", "")),
+                    total_awake_s=_int(record.get("total_awake_s", "")),
                 )
             )
     rows.sort(key=lambda row: row.t)
@@ -198,6 +204,34 @@ def time_weighted(rows: Sequence[Row], current_for_row) -> Optional[float]:
     return total / weight if weight > 0 else None
 
 
+def station_counters(cell: Sequence[Row], result: Dict[str, object], notes: List[str]) -> Optional[float]:
+    """Mean wake length and duty cycle from the station's own counters.
+
+    `wakes` and `total_awake_s` grow with every wake on the cell, so their
+    change between the first and the last row is what the station really spent
+    awake, quiet wakes included. Returns the mean wake in ms, or None when the
+    log has no counters (firmware 0.3.1 and older) or they went backwards (power
+    loss: the counters fall back to the last hourly flash copy).
+    """
+    counted = [row for row in cell if row.wakes is not None and row.total_awake_s is not None]
+    if len(counted) < 2:
+        return None
+    first, last = counted[0], counted[-1]
+    wakes = last.wakes - first.wakes  # type: ignore[operator]
+    awake_s = last.total_awake_s - first.total_awake_s  # type: ignore[operator]
+    span_s = last.t - first.t
+    if wakes <= 0 or awake_s < 0 or span_s <= 0:
+        notes.append("station counters did not grow (power loss or reflash?): duty cycle skipped")
+        return None
+    mean_ms = awake_s * 1000.0 / wakes
+    result.update(
+        station_wakes=wakes,
+        station_mean_wake_ms=mean_ms,
+        station_duty_pct=awake_s * 100.0 / span_s,
+    )
+    return mean_ms
+
+
 def _fmt(value: Optional[float], digits: int = 1) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
@@ -226,6 +260,7 @@ def analyse(rows: List[Row], settings: Settings, args: argparse.Namespace) -> Di
         first=(cell[0].mv, cell[0].percent),
         last=(cell[-1].mv, cell[-1].percent),
     )
+    station_wake_ms = station_counters(cell, result, notes)
     if any(row.usb for row in rows):
         notes.append("some rows were on USB (no cell or charging); they were left out")
     if len(modes) > 1:
@@ -256,6 +291,14 @@ def analyse(rows: List[Row], settings: Settings, args: argparse.Namespace) -> Di
     # 2. Duty cycle with currents and wake times measured by hand.
     if args.sleep_ua is not None and args.awake_ma is not None:
         wake_ms = args.wake_ms
+        quiet_from_station = False
+        if wake_ms is None and station_wake_ms is not None:
+            wake_ms = station_wake_ms
+            quiet_from_station = True
+            notes.append(
+                f"--wake-ms not given: using the station's own mean wake ({station_wake_ms:.0f} ms, "
+                "every wake, publishing or quiet)"
+            )
         if wake_ms is None:
             if awake_median is None:
                 notes.append("no awake_ms in the log and no --wake-ms: measured model skipped")
@@ -267,7 +310,7 @@ def analyse(rows: List[Row], settings: Settings, args: argparse.Namespace) -> Di
                 )
         quiet_ma = args.quiet_ma if args.quiet_ma is not None else args.awake_ma
         quiet_ms = args.quiet_ms if args.quiet_ms is not None else wake_ms
-        if wake_ms is not None and (args.quiet_ma is None or args.quiet_ms is None):
+        if wake_ms is not None and not quiet_from_station and (args.quiet_ma is None or args.quiet_ms is None):
             notes.append(
                 "quiet wakes (no radio) not measured: counted as publishing wakes, "
                 "so the measured-input model is pessimistic"
@@ -338,6 +381,14 @@ def report(result: Dict[str, object], settings: Settings) -> str:
             f"{_fmt(result.get('mv_per_hour'), 2)} mV/h",
             f"API awake_ms: median {_fmt(result['awake_ms_median'], 0)}, max {_fmt(result['awake_ms_max'], 0)} "
             "(publishing wakes only; excludes the 8 s HTTP window)",
+        ]
+        if "station_wakes" in result:
+            lines.append(
+                f"station counters: {result['station_wakes']} wakes, mean wake "
+                f"{_fmt(result['station_mean_wake_ms'], 0)} ms, awake "  # type: ignore[arg-type]
+                f"{_fmt(result['station_duty_pct'], 2)} % of the time"  # type: ignore[arg-type]
+            )
+        lines += [
             "",
             f"{'source':<34}{'I_avg (mA)':>12}{'days from full':>16}",
             f"{'firmware model (Config, README 7)':<34}{_fmt(result.get('firmware_ma'), 2):>12}"
@@ -372,7 +423,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--wake-ms",
         type=float,
-        help="measured length of a publishing wake, ms (default: API awake_ms + 8000)",
+        help="measured length of a publishing wake, ms "
+        "(default: the station's mean wake if logged, else API awake_ms + 8000)",
     )
     parser.add_argument("--quiet-ma", type=float, help="measured mean current during a wake without radio, mA")
     parser.add_argument("--quiet-ms", type=float, help="measured length of a wake without radio, ms")

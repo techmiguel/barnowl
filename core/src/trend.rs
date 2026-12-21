@@ -57,6 +57,9 @@ pub fn classify(current: f32, reference: f32, deadband: f32) -> Trend {
 
 /// Compare `now` with a sample at least `window_s` old. If the history does not
 /// reach back half the window, the trend is unknown rather than invented.
+///
+/// Only samples with a working sensor count: a failed read is stored with
+/// zeros, and comparing with it would draw an arrow from 0 C to the room.
 fn trend_for(
     history: &History,
     now: u32,
@@ -67,15 +70,21 @@ fn trend_for(
     let Some(latest) = history.latest() else {
         return Trend::Unknown;
     };
-    if latest.ts == 0 {
+    if latest.ts == 0 || !latest.sensor_ok() {
         return Trend::Unknown;
     }
+    let valid = |sample: &&crate::sample::Sample| sample.ts != 0 && sample.sensor_ok();
     let reference_ts = now.saturating_sub(window_s);
-    let reference = history.at_or_before(reference_ts).or_else(|| {
-        history
-            .oldest()
-            .filter(|s| s.ts != 0 && s.ts <= now.saturating_sub(window_s / 2))
-    });
+    let reference = history
+        .iter_rev()
+        .filter(valid)
+        .find(|sample| sample.ts <= reference_ts)
+        .or_else(|| {
+            history
+                .iter()
+                .find(valid)
+                .filter(|s| s.ts <= now.saturating_sub(window_s / 2))
+        });
     let Some(reference) = reference else {
         return Trend::Unknown;
     };
@@ -163,5 +172,20 @@ mod tests {
             ));
         }
         assert_eq!(pressure(&history, 1_000_000 + 12 * 900), Trend::Falling);
+    }
+
+    #[test]
+    fn a_failed_read_is_never_a_reference() {
+        use crate::sample::Sample;
+        let mut history = History::new();
+        // One hour ago the sensor did not answer: the record holds zeros.
+        history.push(Sample::new(1_000_000, 0, 0, 0, 4000, 0));
+        history.push(sample(1_001_800, 20.0, 50.0, 1013.0));
+        history.push(sample(1_003_600, 20.1, 50.0, 1013.0));
+        // Without the filter this was "rising" (0 C to 20 C).
+        assert_eq!(temperature(&history, 1_003_600), Trend::Stable);
+        // A failed latest read has no trend at all.
+        history.push(Sample::new(1_003_900, 0, 0, 0, 4000, 0));
+        assert_eq!(temperature(&history, 1_003_900), Trend::Unknown);
     }
 }

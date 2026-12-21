@@ -118,6 +118,49 @@ impl Alerts {
             .map(info)
     }
 
+    /// Rebuild the alert state that the newest sample in `history` recorded,
+    /// with the onset each alert had when it fired.
+    ///
+    /// In battery mode every wake is a fresh boot, so the previous state comes
+    /// from the journal. Each sample stores which alerts were active, but not
+    /// since when: the onset is reconstructed from the run of consecutive
+    /// samples that carry the alert, exactly as [`evaluate`] computed it when
+    /// the alert fired. Rain and mold start where their window started (never
+    /// before the oldest sample); cold and station health start at the first
+    /// flagged sample.
+    pub fn restore(history: &History, thresholds: &Thresholds) -> Self {
+        let Some(latest) = history.latest() else {
+            return Self::none();
+        };
+        let mut restored = Self::none();
+        let oldest_ts = history
+            .iter()
+            .find(|sample| sample.ts != 0)
+            .map(|sample| sample.ts)
+            .unwrap_or(0);
+        for id in [ALERT_RAIN, ALERT_MOLD, ALERT_COLD, ALERT_SELF] {
+            let mask = 1u8 << id;
+            if latest.alerts() & mask == 0 {
+                continue;
+            }
+            let fired = history
+                .run_start_while(|sample| sample.alerts() & mask != 0)
+                .unwrap_or(latest.ts);
+            let since = match id {
+                ALERT_RAIN => fired
+                    .saturating_sub(thresholds.rain_window_s)
+                    .max(oldest_ts),
+                ALERT_MOLD => fired
+                    .saturating_sub(thresholds.mold_window_s)
+                    .max(oldest_ts),
+                _ => fired,
+            }
+            .min(fired);
+            restored.set(id, since);
+        }
+        restored
+    }
+
     /// All active alerts in priority order.
     pub fn active(&self) -> impl Iterator<Item = &'static AlertInfo> + '_ {
         [ALERT_SELF, ALERT_COLD, ALERT_RAIN, ALERT_MOLD]
@@ -449,6 +492,74 @@ mod tests {
         input.battery_percent = Some(5);
         let alerts = evaluate(&input);
         assert!(alerts.is_active(ALERT_SELF));
+    }
+
+    /// Run `points` wake by wake, as battery mode does, and return the alert
+    /// state after each wake. With `from_journal`, every wake starts from the
+    /// state restored from history (a fresh boot after deep sleep); otherwise
+    /// the previous state is kept in memory (bench mode).
+    fn run_wakes(points: &[(u32, f32, f32, f32, u16)], from_journal: bool) -> Vec<Alerts> {
+        let mut h = History::new();
+        let mut kept = Alerts::none();
+        let mut out = Vec::new();
+        for (ts, t, rh, p, mv) in points {
+            let previous = if from_journal {
+                Alerts::restore(&h, &Thresholds::default())
+            } else {
+                kept
+            };
+            h.push(sample(*ts, *t, *rh, *p, *mv));
+            let alerts = evaluate(&inputs(&h, *ts, previous));
+            let latest = *h.latest().unwrap();
+            h.load(&h.iter().copied().collect::<Vec<_>>()[..h.len() - 1]);
+            h.push(latest.with_alerts(alerts.bits()));
+            kept = alerts;
+            out.push(alerts);
+        }
+        out
+    }
+
+    #[test]
+    fn onset_survives_deep_sleep_like_it_does_on_the_bench() {
+        // 6 h at 5 min: pressure falls 0.1 hPa per sample for four hours, the
+        // air turns humid, and it gets cold for the last hour.
+        let mut points = Vec::new();
+        for i in 0..72u32 {
+            let ts = 1_000_000 + i * 300;
+            let press = 1013.0 - 0.1 * i.min(48) as f32;
+            let temp = if i >= 60 { 2.0 } else { 12.0 };
+            points.push((ts, temp, 80.0, press, 4000));
+        }
+        let bench = run_wakes(&points, false);
+        let battery = run_wakes(&points, true);
+        for (index, (b, j)) in bench.iter().zip(battery.iter()).enumerate() {
+            assert_eq!(b.bits(), j.bits(), "bits differ at wake {index}");
+            for id in [ALERT_RAIN, ALERT_MOLD, ALERT_COLD, ALERT_SELF] {
+                assert_eq!(
+                    b.since(id),
+                    j.since(id),
+                    "onset of {id} differs at wake {index}"
+                );
+            }
+        }
+        let last = battery.last().unwrap();
+        assert!(last.is_active(ALERT_RAIN) && last.is_active(ALERT_COLD));
+        assert_eq!(last.since(ALERT_COLD), 1_000_000 + 60 * 300);
+        // The onset does not move with every wake.
+        let rain_onsets: Vec<u32> = battery
+            .iter()
+            .filter(|a| a.is_active(ALERT_RAIN))
+            .map(|a| a.since(ALERT_RAIN))
+            .collect();
+        assert!(rain_onsets.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    #[test]
+    fn restore_of_an_empty_history_is_no_alert() {
+        assert_eq!(
+            Alerts::restore(&History::new(), &Thresholds::default()),
+            Alerts::none()
+        );
     }
 
     #[test]

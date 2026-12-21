@@ -25,8 +25,8 @@ mod timebase;
 
 use barnowl_core::alerts::{Alerts, Inputs, evaluate};
 use barnowl_core::battery::{
-    BatteryReading, autonomy_days, average_current_ma, battery_mv_from_adc, effective_interval_s,
-    power_mode, publish_divisor,
+    BatteryReading, PowerMode, autonomy_days, average_current_ma, battery_mv_from_adc,
+    effective_interval_s, power_mode_after, publish_divisor,
 };
 use barnowl_core::config::Stats;
 use barnowl_core::history::History;
@@ -57,6 +57,19 @@ use display::{Display, FrameBuffer, NetState, UiData};
 use net::AppState;
 use sensor::{Sensor, SensorState};
 use storage::Storage;
+
+/// Battery voltage in mV from the GPIO34 divider, averaged over 16 ADC reads.
+/// A single read moved by tens of millivolts, a few percent of charge near the
+/// mode thresholds.
+macro_rules! read_battery_mv {
+    ($adc:expr, $pin:expr) => {{
+        let mut sum = 0u32;
+        for _ in 0..16 {
+            sum += nb::block!($adc.read_oneshot(&mut $pin)).unwrap_or(0) as u32;
+        }
+        battery_mv_from_adc(((sum / 16) * 3300 / 4095) as u16)
+    }};
+}
 
 macro_rules! mk_static {
     ($t:ty, $value:expr) => {{
@@ -199,15 +212,20 @@ async fn main(spawner: Spawner) -> ! {
     let mut adc = Adc::new(peripherals.ADC1, adc_config);
 
     // ---- early battery estimate decides bench vs battery mode -------------
-    let initial_raw = nb::block!(adc.read_oneshot(&mut battery_pin)).unwrap_or(0);
-    let initial_pin_mv = ((initial_raw as u32) * 3300 / 4095) as u16;
-    let initial_battery = BatteryReading::new(battery_mv_from_adc(initial_pin_mv));
+    let initial_battery = BatteryReading::new(read_battery_mv!(adc, battery_pin));
     let bench = if test_battery {
         false
     } else {
         station_config.bench_mode(initial_battery.present()) || !station_config.has_wifi()
     };
-    let initial_mode = power_mode(initial_battery.percent());
+    // The mode of the last wake on battery, so the thresholds have hysteresis
+    // across deep sleep.
+    let mut last_mode = history
+        .latest()
+        .filter(|sample| sample.battery_present())
+        .map(|sample| PowerMode::from_u8(sample.mode()))
+        .unwrap_or(PowerMode::Normal);
+    let initial_mode = power_mode_after(last_mode, initial_battery.percent());
     let publish_every = (station_config.publish_every as u32)
         .saturating_mul(publish_divisor(initial_mode))
         .max(1);
@@ -216,19 +234,18 @@ async fn main(spawner: Spawner) -> ! {
     // Persist this wake before the radio exists. Flash writes while Wi-Fi is
     // active are silently lost on this dual-core ESP32, so the journal write
     // happens here and nowhere else.
-    let mut previous_alerts = history
-        .latest()
-        .map(|sample| Alerts::from_parts(sample.alerts(), [sample.ts; 4]))
-        .unwrap_or_default();
+    // The previous wake's alerts, with their real onsets, from the journal.
+    let mut previous_alerts = Alerts::restore(&history, &station_config.thresholds());
+    // This measurement is also the first one the loop below shows and serves,
+    // so a battery wake reads the sensor once and records one sample.
+    let mut first_measurement;
     {
         let reading = sensor
             .as_mut()
             .map(|sensor| sensor.read(&mut i2c))
             .unwrap_or_default();
         let sensor_ok = reading.is_complete();
-        let raw = nb::block!(adc.read_oneshot(&mut battery_pin)).unwrap_or(0);
-        let pin_mv = ((raw as u32) * 3300 / 4095) as u16;
-        let measured_mv = battery_mv_from_adc(pin_mv);
+        let measured_mv = read_battery_mv!(adc, battery_pin);
         let battery = BatteryReading::new(measured_mv);
         let battery_present = battery.present();
         let battery_pct = battery.percent();
@@ -244,7 +261,8 @@ async fn main(spawner: Spawner) -> ! {
             thresholds: station_config.thresholds(),
         });
         previous_alerts = alerts;
-        let mode = power_mode(battery_pct);
+        let mode = power_mode_after(last_mode, battery_pct);
+        last_mode = mode;
         let mut flags = 0u16;
         if sensor_ok {
             flags |= FLAG_SENSOR_OK;
@@ -278,6 +296,7 @@ async fn main(spawner: Spawner) -> ! {
         .with_alerts(alerts.bits())
         .with_mode(mode.as_u8());
         history.push(sample);
+        first_measurement = Some((reading, measured_mv, sample));
         let _ = storage.append(&sample);
         if storage.state_seq() == 0 {
             let _ = storage.save_state(&station_config, &stats);
@@ -408,35 +427,50 @@ async fn main(spawner: Spawner) -> ! {
         now = timebase::now(&rtc);
         let time_known = timebase::is_plausible(now);
 
-        let reading = sensor
-            .as_mut()
-            .map(|sensor| sensor.read(&mut i2c))
-            .unwrap_or_default();
+        // The first pass reuses the measurement that went to the journal; later
+        // passes (bench mode only) measure again.
+        let (reading, measured_mv, journal_sample) = match first_measurement.take() {
+            Some((reading, measured_mv, sample)) => (reading, measured_mv, Some(sample)),
+            None => {
+                let reading = sensor
+                    .as_mut()
+                    .map(|sensor| sensor.read(&mut i2c))
+                    .unwrap_or_default();
+                (reading, read_battery_mv!(adc, battery_pin), None)
+            }
+        };
         let sensor_ok = reading.is_complete();
         let temp_c = reading.temp_c;
         let rh = reading.rh_pct;
         let pressure = reading.pressure_hpa;
 
-        let raw = nb::block!(adc.read_oneshot(&mut battery_pin)).unwrap_or(0);
-        let pin_mv = ((raw as u32) * 3300 / 4095) as u16;
-        let measured_mv = battery_mv_from_adc(pin_mv);
         let battery = BatteryReading::new(measured_mv);
         let battery_present = battery.present();
         let battery_pct = battery.percent();
         let usb_powered = !battery_present;
         let battery_mv = if battery_present { measured_mv } else { 0 };
 
-        let alerts = evaluate(&Inputs {
-            history: &history,
-            now: if time_known { now } else { 0 },
-            sensor_ok,
-            battery_percent: battery_pct,
-            previous: previous_alerts,
-            thresholds: station_config.thresholds(),
-        });
+        // The journal sample was evaluated before the radio started.
+        let alerts = if journal_sample.is_some() {
+            previous_alerts
+        } else {
+            evaluate(&Inputs {
+                history: &history,
+                now: if time_known { now } else { 0 },
+                sensor_ok,
+                battery_percent: battery_pct,
+                previous: previous_alerts,
+                thresholds: station_config.thresholds(),
+            })
+        };
         previous_alerts = alerts;
 
-        let mode = power_mode(battery_pct);
+        let mode = if journal_sample.is_some() {
+            last_mode
+        } else {
+            power_mode_after(last_mode, battery_pct)
+        };
+        last_mode = mode;
         let interval_s = effective_interval_s(station_config.interval_s as u32, mode);
 
         let mut flags = 0u16;
@@ -452,24 +486,32 @@ async fn main(spawner: Spawner) -> ! {
         if time_synced {
             flags |= FLAG_TIME_SYNCED;
         }
-        let sample = Sample::new(
-            if time_known { now } else { 0 },
-            temp_c
-                .map(|value| barnowl_core::round_i32(value * 100.0) as i16)
-                .unwrap_or(0),
-            rh.map(|value| barnowl_core::round_i32(value * 100.0).clamp(0, 10_000) as u16)
-                .unwrap_or(0),
-            pressure
-                .map(|value| barnowl_core::round_i32(value * 100.0).max(0) as u32)
-                .unwrap_or(0),
-            battery_mv,
-            flags,
-        )
-        .with_alerts(alerts.bits())
-        .with_mode(mode.as_u8());
-        // Bench mode measures every 5 s; keeping history entries one interval
-        // apart lets the 3 h and 6 h windows fit in the RAM ring there too.
-        history.record(sample, interval_s);
+        let sample = match journal_sample {
+            // Already in the history and in the journal.
+            Some(sample) => sample,
+            None => {
+                let sample = Sample::new(
+                    if time_known { now } else { 0 },
+                    temp_c
+                        .map(|value| barnowl_core::round_i32(value * 100.0) as i16)
+                        .unwrap_or(0),
+                    rh.map(|value| barnowl_core::round_i32(value * 100.0).clamp(0, 10_000) as u16)
+                        .unwrap_or(0),
+                    pressure
+                        .map(|value| barnowl_core::round_i32(value * 100.0).max(0) as u32)
+                        .unwrap_or(0),
+                    battery_mv,
+                    flags,
+                )
+                .with_alerts(alerts.bits())
+                .with_mode(mode.as_u8());
+                // Bench mode measures every 5 s; keeping history entries one
+                // interval apart lets the 3 h and 6 h windows fit in the RAM
+                // ring there too.
+                history.record(sample, interval_s);
+                sample
+            }
+        };
 
         let awake_ms = ((rtc.time_since_boot().to_micros().saturating_sub(boot_us)) / 1000) as u32;
         let avg_ma = average_current_ma(
@@ -517,6 +559,9 @@ async fn main(spawner: Spawner) -> ! {
             net: net_state,
             ip,
             awake_ms,
+            awake_ms_avg: stats.awake_ms_ema,
+            wakes: stats.boot_count,
+            total_awake_s: stats.total_awake_s,
             interval_s,
             now,
             time_synced,
