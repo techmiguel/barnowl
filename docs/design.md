@@ -8,23 +8,23 @@ page is for someone who wants to change it, review it, or argue with it.
 ```mermaid
 flowchart LR
     subgraph host["barnowl-core (no_std, no dependencies, no unsafe)"]
-        sample["sample\n20-byte record + CRC"]
-        history["history\n288-sample ring, windows"]
-        alerts["alerts\nrules, hysteresis, onsets"]
-        trend["trend\n1 h / 3 h deadbands"]
-        battery["battery\nLi-ion curve, modes, autonomy"]
-        config["config\nCRC-protected config + stats"]
-        drivers["aht20 · bme280 · dht11\nbyte decoding"]
-        http["http\nrequest framing, forms, JSON"]
-        fmt["fmt\nnumbers and dates without alloc"]
+        sample["sample<br/>20-byte record + CRC"]
+        history["history<br/>288-sample ring, windows"]
+        alerts["alerts<br/>rules, hysteresis, onsets"]
+        trend["trend<br/>1 h / 3 h deadbands"]
+        battery["battery<br/>Li-ion curve, modes, autonomy"]
+        config["config<br/>CRC-protected config + stats"]
+        drivers["aht20 · bme280 · dht11<br/>byte decoding"]
+        http["http<br/>request framing, forms, JSON"]
+        fmt["fmt<br/>numbers and dates without alloc"]
     end
     subgraph fw["barnowl (firmware, esp-hal 0.23)"]
-        main["main.rs\none wake"]
-        sensor["sensor.rs\nI2C"]
-        storage["storage.rs\nflash journal"]
-        net["net.rs\nWi-Fi, SNTP, HTTP, DHCP"]
-        display["display.rs\nSSD1306"]
-        pending["pending.rs\nRTC slow memory"]
+        main["main.rs<br/>one wake"]
+        sensor["sensor.rs<br/>I2C"]
+        storage["storage.rs<br/>flash journal"]
+        net["net.rs<br/>Wi-Fi, SNTP, HTTP, DHCP"]
+        display["display.rs<br/>SSD1306"]
+        pending["pending.rs<br/>RTC slow memory"]
     end
     main --> alerts & trend & battery & history
     sensor --> drivers
