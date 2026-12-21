@@ -121,13 +121,15 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
 - Firmware priority: a healthy AHT20 is still the primary humidity sensor
   (better accuracy). If the AHT20 humidity is missing or reports ≥99 % (the
   saturated failure seen on the first prototype), the DHT11 takes over. If the
-  AHT20 is absent, the DHT11 supplies both temperature and humidity; the AHT20
-  remains the preferred thermometer whenever it is present.
+  DHT11 does not answer either, an AHT20 stuck at full scale is reported as
+  missing humidity, not as 100 %. If the AHT20 is absent, the DHT11 supplies
+  both temperature and humidity; the AHT20 remains the preferred thermometer
+  whenever it is present.
 - DHT11 accuracy is modest (typically ±2 °C, ±5 %RH); it is a backup for
   humidity, not a replacement for the AHT20 temperature channel.
 - Keep DATA wires short; the DHT11 is sensitive to cable capacitance. If it
-  fails at boot, check the pull-up and 3.3 V supply and reset the board so the
-  probe runs again.
+  fails at boot, check the pull-up and the 3.3 V supply; in bench mode the
+  firmware tries it again every 5 s.
 
 ### Battery measurement
 

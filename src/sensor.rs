@@ -81,11 +81,12 @@ pub struct Sensor {
     bme280: Option<Bme280>,
     bmp280: Option<Bmp280>,
     aht20: Option<Aht20>,
+    /// `None` only next to a BME280, which needs no backup.
     dht11: Option<Dht11>,
 }
 
 impl Sensor {
-    pub fn probe<I: I2c>(i2c: &mut I, dht11_pin: Dht11) -> SensorState {
+    pub fn probe<I: I2c>(i2c: &mut I, mut dht11: Dht11) -> SensorState {
         // Prefer a single BME280 if present: it is one fewer device and one
         // fewer bus transaction.
         if let Some(bme280) = Bme280::probe(i2c) {
@@ -99,25 +100,22 @@ impl Sensor {
 
         let bmp280 = Bmp280::probe(i2c);
         let aht20 = Aht20::probe(i2c).ok();
-        let dht11 = dht11_pin.probe();
+        let dht11_found = dht11.probe();
         let sensor = Sensor {
             bme280: None,
             bmp280,
             aht20,
-            dht11,
+            dht11: Some(dht11),
         };
-        match sensor.missing() {
+        match sensor.missing(dht11_found) {
             Missing::None => SensorState::Ready(sensor),
             Missing::HumidityAndPressure => SensorState::Missing,
             other => SensorState::Partial(sensor, other),
         }
     }
 
-    pub fn missing(&self) -> Missing {
-        if self.bme280.is_some() {
-            return Missing::None;
-        }
-        let humidity = self.aht20.is_some() || self.dht11.is_some();
+    fn missing(&self, dht11_found: bool) -> Missing {
+        let humidity = self.aht20.is_some() || dht11_found;
         let pressure = self.bmp280.is_some();
         match (humidity, pressure) {
             (true, true) => Missing::None,
@@ -148,10 +146,8 @@ impl Sensor {
             }
         }
 
-        // A DHT11, when fitted, is the humidity backup: it takes over when the
-        // AHT20 is absent or its humidity channel is saturated, and it is a
-        // temperature fallback when the AHT20 is missing. A healthy AHT20
-        // remains the primary humidity sensor because it is more accurate.
+        // A DHT11, when fitted, is the humidity backup and a temperature
+        // fallback when the AHT20 is missing.
         let mut dht_humidity = None;
         let mut dht_temperature = None;
         if let Some(dht11) = self.dht11.as_mut() {
@@ -160,12 +156,7 @@ impl Sensor {
                 dht_humidity = Some(value.rh_pct);
             }
         }
-        reading.rh_pct = match (aht_humidity, dht_humidity) {
-            (Some(aht), Some(dht)) if aht >= 99.0 => Some(dht),
-            (Some(aht), _) => Some(aht),
-            (None, Some(dht)) => Some(dht),
-            (None, None) => None,
-        };
+        reading.rh_pct = aht20::pick_humidity(aht_humidity, dht_humidity);
         if reading.temp_c.is_none() {
             reading.temp_c = dht_temperature;
         }
@@ -307,7 +298,7 @@ impl Aht20 {
     fn read<I: I2c>(&mut self, i2c: &mut I) -> Option<AhtReading> {
         // 0xAC 0x33 0x00, wait up to 80 ms, read status + 20-bit humidity +
         // 20-bit temperature + CRC. A retry handles a busy or corrupt frame;
-        // a valid saturated frame is reported as-is (100 %RH is a real value).
+        // `pick_humidity` decides what to do with a saturated one.
         for attempt in 0..3 {
             i2c.write(self.address, &aht20::CMD_TRIGGER).ok()?;
             esp_hal::delay::Delay::new().delay_millis(80 + attempt * 20);

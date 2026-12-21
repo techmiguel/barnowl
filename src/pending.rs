@@ -90,10 +90,40 @@ pub fn wifi_failure() -> u8 {
     })
 }
 
-pub fn wifi_success() {
+pub fn reset_wifi_failures() {
     critical_section::with(|_| unsafe {
         (*FAILURES.0.get()).fill(0);
     });
+}
+
+// One-boot request to open the provisioning access point while the saved
+// network stays in flash. A power cut drops it, so the station tries the saved
+// network again.
+const AP_MAGIC: u32 = 0x424E_4131; // "BNA1"
+
+#[repr(C, align(4))]
+struct ApCell(UnsafeCell<[u8; 4]>);
+
+unsafe impl Sync for ApCell {}
+
+#[unsafe(link_section = ".rtc_slow.persistent")]
+static AP_REQUEST: ApCell = ApCell(UnsafeCell::new([0; 4]));
+
+/// Make the next boot open the provisioning access point.
+pub fn request_ap() {
+    critical_section::with(|_| unsafe {
+        *AP_REQUEST.0.get() = AP_MAGIC.to_le_bytes();
+    });
+}
+
+/// Consume the request, so only one boot sees it.
+pub fn take_ap_request() -> bool {
+    critical_section::with(|_| unsafe {
+        let data = &mut *AP_REQUEST.0.get();
+        let requested = u32::from_le_bytes(*data) == AP_MAGIC;
+        data.fill(0);
+        requested
+    })
 }
 
 // Whether the wall clock has ever been set from a real time source. This lives

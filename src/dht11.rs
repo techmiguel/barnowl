@@ -36,25 +36,25 @@ impl Dht11 {
     }
 
     /// Wait for the sensor's power-on stabilization and try one conversion.
-    /// Returns `None` when nothing answers with a valid checksum, in which case
-    /// the caller treats the DHT11 as absent.
-    pub fn probe(mut self) -> Option<Self> {
+    /// `false` when nothing answers with a valid checksum. One lost read is not
+    /// proof that the sensor is absent, so `read()` keeps trying afterwards.
+    pub fn probe(&mut self) -> bool {
         Delay::new().delay_millis(1000);
         let reading = self.read_once();
+        self.last_attempt = Some(now());
         match reading {
             Some(value) => {
                 println!(
                     "dht11: ready temp={:.1} rh={:.1}",
                     value.temp_c, value.rh_pct
                 );
-                self.last_attempt = Some(now());
                 self.last_success = Some(now());
                 self.last_reading = Some(value);
-                Some(self)
+                true
             }
             None => {
                 println!("dht11: not found on GPIO4");
-                None
+                false
             }
         }
     }

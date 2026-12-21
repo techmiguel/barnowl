@@ -58,6 +58,10 @@ use net::AppState;
 use sensor::{Sensor, SensorState};
 use storage::Storage;
 
+/// How long the setup access point stays open after a failed join before the
+/// station tries the saved network again.
+const AP_FALLBACK_MS: u32 = 10 * 60 * 1000;
+
 /// Battery voltage in mV from the GPIO34 divider, averaged over 16 ADC reads.
 /// A single read moved by tens of millivolts, a few percent of charge near the
 /// mode thresholds.
@@ -211,12 +215,18 @@ async fn main(spawner: Spawner) -> ! {
     let mut battery_pin = adc_config.enable_pin(peripherals.GPIO34, Attenuation::_11dB);
     let mut adc = Adc::new(peripherals.ADC1, adc_config);
 
+    // The previous boot could not join the saved network: open the setup access
+    // point this time, without forgetting the network.
+    let ap_fallback = pending::take_ap_request();
+
     // ---- early battery estimate decides bench vs battery mode -------------
     let initial_battery = BatteryReading::new(read_battery_mv!(adc, battery_pin));
     let bench = if test_battery {
         false
     } else {
-        station_config.bench_mode(initial_battery.present()) || !station_config.has_wifi()
+        station_config.bench_mode(initial_battery.present())
+            || !station_config.has_wifi()
+            || ap_fallback
     };
     // The mode of the last wake on battery, so the thresholds have hysteresis
     // across deep sleep.
@@ -323,7 +333,7 @@ async fn main(spawner: Spawner) -> ! {
         );
         let seed = (rng.random() as u64) << 32 | rng.random() as u64;
 
-        if bench && !station_config.has_wifi() {
+        if bench && (!station_config.has_wifi() || ap_fallback) {
             let (interface, wifi_controller) =
                 esp_wifi::wifi::new_with_mode(controller, peripherals.WIFI, WifiApDevice)
                     .expect("wifi ap");
@@ -382,7 +392,7 @@ async fn main(spawner: Spawner) -> ! {
                     println!("sntp: clock synced");
                 }
                 stats.wifi_fail_streak = 0;
-                pending::wifi_success();
+                pending::reset_wifi_failures();
                 if bench {
                     spawner.spawn(net::http_task(stack)).ok();
                 }
@@ -396,10 +406,7 @@ async fn main(spawner: Spawner) -> ! {
                 if bench {
                     // Wrong credentials must not leave the station unreachable.
                     println!("wifi: falling back to provisioning AP");
-                    let mut fallback = station_config;
-                    fallback.set_ssid("");
-                    fallback.set_password("");
-                    pending::store(&fallback, None);
+                    pending::request_ap();
                     Timer::after(EmbassyDuration::from_secs(2)).await;
                     esp_hal::reset::software_reset();
                 } else {
@@ -407,10 +414,10 @@ async fn main(spawner: Spawner) -> ! {
                     println!("wifi: failure {failures}/6, will retry next publish");
                     if failures >= 6 {
                         println!("wifi: six failures, returning to provisioning AP");
-                        let mut fallback = station_config;
-                        fallback.set_ssid("");
-                        fallback.set_password("");
-                        pending::store(&fallback, None);
+                        // Start a new count, or every later failure would open
+                        // the access point and drain the cell.
+                        pending::reset_wifi_failures();
+                        pending::request_ap();
                         Timer::after(EmbassyDuration::from_secs(1)).await;
                         esp_hal::reset::software_reset();
                     }
@@ -600,6 +607,13 @@ async fn main(spawner: Spawner) -> ! {
                 Timer::after(EmbassyDuration::from_secs(1)).await;
                 esp_hal::reset::software_reset();
                 Timer::after(EmbassyDuration::from_secs(1)).await;
+            }
+            // The router may be back: leave the fallback access point and try
+            // the saved network again.
+            if ap_fallback && station_config.has_wifi() && awake_ms >= AP_FALLBACK_MS {
+                println!("wifi: retrying the saved network");
+                Timer::after(EmbassyDuration::from_secs(1)).await;
+                esp_hal::reset::software_reset();
             }
             Timer::after(EmbassyDuration::from_secs(5)).await;
         } else {
