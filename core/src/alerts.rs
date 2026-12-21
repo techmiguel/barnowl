@@ -380,6 +380,43 @@ mod tests {
     }
 
     #[test]
+    fn mold_does_not_fire_from_four_humid_samples_after_a_reboot() {
+        let mut points = Vec::new();
+        for i in 0..4 {
+            points.push((1_000_000 + i * 300, 20.0, 85.0, 1013.0, 4000));
+        }
+        let h = history(&points);
+        let alerts = evaluate(&inputs(&h, 1_000_000 + 3 * 300, Alerts::none()));
+        assert!(!alerts.is_active(ALERT_MOLD));
+    }
+
+    /// The bench loop measures every 5 s. Recorded with the station interval
+    /// as spacing, the RAM history still spans hours, so rain can fire there.
+    #[test]
+    fn rain_can_fire_in_bench_mode() {
+        let mut h = History::new();
+        let mut previous = Alerts::none();
+        let start = 1_800_000_000u32;
+        let mut fired_at = None;
+        for step in 0..(4 * 3600 / 5) {
+            let now = start + step * 5;
+            // Pressure falls 0.6 hPa per hour.
+            let press = 1013.0 - (step * 5) as f32 / 3600.0 * 0.6;
+            let alerts = evaluate(&inputs(&h, now, previous));
+            if alerts.is_active(ALERT_RAIN) && fired_at.is_none() {
+                fired_at = Some(now - start);
+            }
+            previous = alerts;
+            h.record(sample(now, 20.0, 50.0, press, 4000), 300);
+        }
+        let fired_at = fired_at.expect("rain never fired");
+        assert!(
+            (2 * 3600..4 * 3600).contains(&fired_at),
+            "fired after {fired_at} s"
+        );
+    }
+
+    #[test]
     fn cold_uses_a_five_degree_release() {
         let h = history(&[(1_000_000, 2.0, 50.0, 1013.0, 4000)]);
         let active = evaluate(&inputs(&h, 1_000_000, Alerts::none()));

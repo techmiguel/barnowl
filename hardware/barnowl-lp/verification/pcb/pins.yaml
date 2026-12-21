@@ -1,0 +1,27 @@
+# Critical pins copied from the datasheets (not from the schematic). Prefix ~ means regex.
+# ESP32-WROOM-32E datasheet, "Pin Definitions": 1 GND, 2 3V3, 3 EN, 6 IO34, 9 IO33, 10 IO25, 15 GND,
+# 24 IO2, 25 IO0, 26 IO4, 33 IO21, 34 RXD0, 35 TXD0, 36 IO22, 38 GND, 39 EPAD GND.
+U3: {1: GND, 2: "+3V3", 3: "/ESP_EN", 6: "/VBAT_SENSE", 9: "/BTN", 10: "/PERIPH_EN_N", 15: GND, 24: "/LED_STATUS", 25: "/ESP_IO0", 26: "/DHT_DATA", 33: "/SDA", 34: "/ESP_RX", 35: "/ESP_TX", 36: "/SCL", 38: GND, 39: GND}
+# MCP73831 (SOT-23-5): 1 STAT, 2 VSS, 3 VBAT, 4 VDD, 5 PROG.
+U1: {1: "/STAT", 2: GND, 3: "/VBAT", 4: "/VBUS", 5: "/PROG"}
+# RT9080-33GJ5 (TSOT-23-5): 1 VIN, 2 GND, 3 EN, 4 NC, 5 VOUT.
+U2: {1: "/VSYS", 2: GND, 3: "/VSYS", 5: "+3V3"}
+# CH340C (SOP-16): 1 GND, 2 TXD, 3 RXD, 4 V3, 5 UD+, 6 UD-, 13 DTR#, 14 RTS#, 16 VCC.
+U4: {1: GND, 2: "/USB_TXD", 3: "/USB_RXD", 4: "/3V3_USB", 5: "/USB_DP", 6: "/USB_DN", 13: "/USB_DTR", 14: "/USB_RTS", 16: "/3V3_USB"}
+# XC6206 (SOT-23): 1 VSS, 2 VOUT, 3 VIN.
+U5: {1: GND, 2: "/3V3_USB", 3: "/VBUS"}
+# AHT20 (DFN-6): 1 NC, 2 VDD, 3 SCL, 4 SDA, 5 GND, 6 NC.
+U6: {2: "+3V3", 3: "/SCL", 4: "/SDA", 5: GND}
+# BMP280 (LGA-8): 1 GND, 2 CSB, 3 SDI, 4 SCK, 5 SDO, 6 VDDIO, 7 GND, 8 VDD. CSB high = I2C, SDO low = 0x76.
+U7: {1: GND, 2: "+3V3", 3: "/SDA", 4: "/SCL", 5: GND, 6: "+3V3", 7: GND, 8: "+3V3"}
+# AO3401A (SOT-23): 1 G, 2 S, 3 D.
+Q1: {1: "/VBUS", 2: "/VSYS", 3: "/VBAT"}
+Q4: {1: "/PERIPH_EN_N", 2: "+3V3", 3: "/3V3_SW"}
+# USB-C HRO TYPE-C-31-M-12: A4/A9/B4/B9 VBUS, A1/A12/B1/B12 GND, A5 CC1, B5 CC2, A6/B6 D+, A7/B7 D-.
+J1: {A4: "/VBUS", A9: "/VBUS", B4: "/VBUS", B9: "/VBUS", A1: GND, A12: GND, B1: GND, B12: GND, A5: "/CC1", B5: "/CC2", A6: "/USB_DP", B6: "/USB_DP", A7: "/USB_DN", B7: "/USB_DN"}
+# Battery JST-PH: pin 1 +, pin 2 -. Cell lead polarity is not standard: check every pack (HUM-POL-001).
+J2: {1: "/VBAT", 2: GND}
+# OLED module header, order GND VCC SCL SDA as printed on the common 0.96" modules.
+J3: {1: GND, 2: "/3V3_SW", 3: "/SCL", 4: "/SDA"}
+# DHT11 module header: VCC DATA GND.
+J4: {1: "/3V3_SW", 2: "/DHT_DATA", 3: GND}

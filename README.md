@@ -33,6 +33,18 @@ dropped support for revisions below v3.0. This firmware therefore uses
 shipped by `espflash` 4.x also requires rev3.0; flash with **espflash 3.3** (or
 supply a bootloader built for rev1). See section 3.
 
+**ESP32 rev 3 (barnowl-lp board, ESP32-WROOM-32E).** The same build and the
+same espflash 3.3 image also target rev 3 silicon: esp-hal 0.23 and its
+bootloader support every revision, so one image serves both boards. On rev 3
+alone, espflash 4.x and esp-hal 1.x become possible; that migration is not done,
+because it would drop the rev 1 devkit. The barnowl-lp board adds one pin:
+GPIO25, driven low at boot, powers the OLED, the I2C pull-ups and the DHT11
+(see [hardware/DESIGN.md](hardware/DESIGN.md)). On the devkit GPIO25 is
+unconnected, so the devkit with its perfboard and battery, the setup the
+station is built on, behaves as before. The barnowl-lp board is a
+demonstration design and has not been built, so this is not tested on rev 3
+hardware.
+
 Full pinout: **[PINOUT.md](PINOUT.md)**.
 
 ---
@@ -258,9 +270,20 @@ set `sleep_current_ua` to ~50. With 50 µA and the same work the model gives ten
 of days; the final number must be measured with a multimeter and declared,
 ugly or not.
 
-The firmware measures `awake_ms` on every wake and exposes it in
-`/api/v1/now`. The displayed autonomy uses a moving average of that time. In
-bench mode (USB, no cell) `awake_ms` is time since boot, not a single wake.
+The firmware measures how long every wake lasts, from `main` to deep sleep
+(HTTP window included), and the displayed autonomy uses a moving average of
+that time over all wakes, publishing and quiet. The average lives in RTC
+memory across deep sleep and reaches flash at most once per hour, before the
+radio starts. `/api/v1/now` exposes `awake_ms` for the current wake up to the
+end of its measurement. In bench mode (USB, no cell) `awake_ms` is time since
+boot, not a single wake, and it does not feed the average.
+
+Measured currents, wake lengths and autonomy: **not yet measured**. The
+procedure, a logger for `/api/v1/now` that survives the station's sleep and
+network cuts, and a script that compares the measured drain with this model are
+in [docs/autonomy-test.md](docs/autonomy-test.md) and `tools/`. Note that the
+API's `awake_ms` stops before the 8 s HTTP window of a publishing wake; the
+comparison script accounts for it.
 
 ---
 
@@ -271,7 +294,7 @@ bench mode (USB, no cell) `awake_ms` is time since boot, not a single wake.
 | normal | battery > 25 % | configured interval |
 | eco | battery ≤ 25 % | interval ×2, publish every 2nd wake, banner `ECO` |
 | survival | battery ≤ 12 % | interval ×4, publish every 4th wake, banner `SOS` |
-| bench | USB without a cell, or no Wi-Fi configured | never sleeps; continuous HTTP; measures every 5 s |
+| bench | USB without a cell, or no Wi-Fi configured | never sleeps; continuous HTTP; measures every 5 s, keeps one history entry per interval |
 | provisioning | no credentials | open AP `barnowl-setup`, DHCP and setup form |
 
 In battery mode the display is turned off before sleeping and reinitialized on
@@ -285,7 +308,9 @@ writing flash with Wi-Fi active silently loses writes.
 
 Configuration changes are staged in RTC slow memory, the station resets, and the
 next boot writes them to flash before starting the radio. That is why
-`POST /api/v1/config` returns `restart: true`.
+`POST /api/v1/config` returns `restart: true`. In battery mode the API only
+answers during a publish window; a change posted then is staged and applied
+when that window closes.
 
 ---
 
@@ -297,7 +322,7 @@ Pure logic (host, no hardware):
 cargo +stable-x86_64-pc-windows-msvc test -p barnowl-core --target x86_64-pc-windows-msvc
 ```
 
-58 tests cover: CRC and sample packing, history ring, windows and coverage,
+67 tests cover: CRC and sample packing, history ring, windows and coverage,
 trends, Li-ion curve, autonomy, thresholds and hysteresis for all four alerts,
 BME280 compensation against the datasheet example, AHT20 (20-bit values + CRC),
 DHT11 checksum/decoding, date/time formatting, and configuration serialization.
@@ -315,13 +340,23 @@ On hardware (ESP32 rev1 board, no sensor and no cell):
 
 Still pending hardware: a real AHT20/BMP280, a cell and battery divider, SNTP
 against an Internet-connected network, and the three-week autonomy measurement.
+The procedure for the sensor, battery and alert test is in
+[docs/tests/sensor-battery-protocol.md](docs/tests/sensor-battery-protocol.md),
+with a report template next to it; `tools/api_snapshot.py` saves what the API
+serves for those reports.
+
+Bench tools (host, Python 3.8+, standard library only), against a fake station:
+
+```bash
+python3 -m unittest discover -s tools -p "test_*.py"
+```
 
 ---
 
 ## 10. Layout
 
 ```
-core/                 pure logic, no hardware (58 tests)
+core/                 pure logic, no hardware (67 tests)
   aht20.rs            AHT20 decoding + CRC
   bme280.rs           BME280/BMP280 compensation
   dht11.rs            DHT11 checksum + integer/tenths decoding
@@ -341,6 +376,14 @@ src/
   net.rs              Wi-Fi, SNTP, HTTP, DHCP, provisioning
   pending.rs          RTC-staged config across a reset
   timebase.rs         RTC + wall-clock handling
+tools/
+  api_snapshot.py     saves /api/v1/now, history and config for bench reports
+  barnowl_log.py      logs /api/v1/now to CSV for the autonomy test
+  barnowl_autonomy.py compares the logged drain with the duty-cycle model
+  test_tools.py       tests of the log and autonomy tools against a fake station
+docs/
+  autonomy-test.md    how to measure consumption and autonomy
+  tests/              sensor, battery and alert protocol and report template
 partitions.csv        factory 3.8 MiB + storage 64 KiB
 PINOUT.md             wiring
 ```

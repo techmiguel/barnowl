@@ -31,5 +31,10 @@ pub const BUTTON_WAKE_LEVEL_LOW: bool = true;
 /// On-board LED on most ESP32 devkits. Active high.
 pub const STATUS_LED_ACTIVE_HIGH: bool = true;
 
+/// barnowl-lp board: GPIO25 drives the P-MOSFET of the switched 3V3 rail
+/// (OLED, I2C pull-ups, DHT11), active low. Time for the rail and the OLED
+/// module to come up before the first I2C transaction.
+pub const PERIPH_POWER_UP_MS: u32 = 20;
+
 /// Firmware reserves the last 64 KiB of flash for its journal and state.
 pub const STORAGE_RESERVED_BYTES: u32 = 64 * 1024;

@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+
+  (lib (name "barnowl") (type "KiCad") (uri "${KIPRJMOD}/barnowl.kicad_sym") (options "") (descr "")))
