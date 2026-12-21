@@ -150,6 +150,9 @@ async fn main(spawner: Spawner) -> ! {
             .unwrap_or(timebase::BUILD_EPOCH);
         timebase::set(&rtc, restored);
         now = timebase::now(&rtc);
+        // A guess, however good the clock was before the power loss.
+        time_synced = false;
+        pending::clear_synced();
     }
     if storage.state_seq() == 0 {
         storage.save_state(&station_config, &stats);
