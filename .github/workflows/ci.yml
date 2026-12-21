@@ -2,8 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
+
+# A new push to the same branch or pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   core:
@@ -17,14 +22,47 @@ jobs:
       - run: cargo +stable clippy -p barnowl-core --target x86_64-unknown-linux-gnu --all-targets -- -D warnings
       - run: cargo +stable test -p barnowl-core --target x86_64-unknown-linux-gnu
 
+  tools:
+    name: Bench tools (Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # 3.8 is the oldest version the tools declare; 3.12 is current.
+        include:
+          - python: "3.8"
+            os: ubuntu-22.04
+          - python: "3.12"
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tools -p "test_*.py" -v
+
   firmware:
     name: Firmware build (ESP32)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: esp-rs/xtensa-toolchain@v1.7
+        env:
+          # espup asks the GitHub API for the latest Xtensa toolchain; without
+          # a token the shared runners hit the anonymous rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           default: true
           buildtargets: esp32
           ldproxy: false
       - run: cargo build --release
+      - name: Firmware size
+        run: |
+          elf=target/xtensa-esp32-none-elf/release/barnowl
+          size="$(xtensa-esp32-elf-size "$elf" 2>/dev/null || true)"
+          {
+            echo "### Firmware size"
+            echo
+            echo '```'
+            if [ -n "$size" ]; then echo "$size"; else ls -l "$elf"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
