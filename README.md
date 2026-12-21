@@ -274,6 +274,14 @@ The firmware measures `awake_ms` on every wake and exposes it in
 `/api/v1/now`. The displayed autonomy uses a moving average of that time. In
 bench mode (USB, no cell) `awake_ms` is time since boot, not a single wake.
 
+Measured currents, wake lengths and autonomy: **not yet measured**. The
+procedure, a logger for `/api/v1/now` that survives the station's sleep and
+network cuts, and a script that compares the measured drain with this model are
+in [docs/autonomy-test.md](docs/autonomy-test.md) and `tools/`. Note that the
+API's `awake_ms` stops before the 8 s HTTP window of a publishing wake, so the
+model above underestimates publishing wakes; the comparison script accounts
+for it.
+
 ---
 
 ## 8. Modes
@@ -332,6 +340,12 @@ The procedure for the sensor, battery and alert test is in
 with a report template next to it; `tools/api_snapshot.py` saves what the API
 serves for those reports.
 
+Bench tools (host, Python 3.8+, standard library only), against a fake station:
+
+```bash
+python3 -m unittest discover -s tools -p "test_*.py"
+```
+
 ---
 
 ## 10. Layout
@@ -357,8 +371,14 @@ src/
   net.rs              Wi-Fi, SNTP, HTTP, DHCP, provisioning
   pending.rs          RTC-staged config across a reset
   timebase.rs         RTC + wall-clock handling
-docs/tests/           bench protocol and report template
-tools/                api_snapshot.py: saves the local API for reports
+tools/
+  api_snapshot.py     saves /api/v1/now, history and config for bench reports
+  barnowl_log.py      logs /api/v1/now to CSV for the autonomy test
+  barnowl_autonomy.py compares the logged drain with the duty-cycle model
+  test_tools.py       tests of the log and autonomy tools against a fake station
+docs/
+  autonomy-test.md    how to measure consumption and autonomy
+  tests/              sensor, battery and alert protocol and report template
 partitions.csv        factory 3.8 MiB + storage 64 KiB
 PINOUT.md             wiring
 ```

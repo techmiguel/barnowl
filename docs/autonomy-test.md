@@ -1,0 +1,130 @@
+# Measuring consumption and autonomy
+
+How to measure what the station really draws and how long a cell lasts, and
+how to compare that with the duty-cycle model in README section 7. Nothing in
+this file has been measured yet: every result below is **not yet measured**.
+
+Lithium cells: use a protected cell and a charger with protection, never leave
+a charging cell unattended, and do not short the cell through the meter (start
+on the 10 A / mA range before moving to µA).
+
+## What the station can and cannot tell you
+
+- `/api/v1/now` gives `battery.mv`, `battery.percent`, `power.mode`,
+  `power.interval_s`, `power.awake_ms` and `power.autonomy_days`.
+- In battery mode the station is reachable only while awake. It joins the
+  Wi-Fi on every `publish_every`-th wake (3 by default: every 15 min at
+  300 s) and answers HTTP for about 8 s after measuring. On the other wakes the
+  radio stays off.
+- `awake_ms` is taken from boot to the end of the measurement, on the wake that
+  published. It includes the Wi-Fi association, DHCP and SNTP of that wake, but
+  **not** the 8 s HTTP window that follows, nor the ROM and second-stage
+  bootloader before `main`. A publishing wake therefore lasts about
+  `awake_ms + 8000` ms, and the wakes without radio are much shorter. The
+  firmware model applies one `awake_ms` and one `awake_current_ma` to every
+  wake, so it is only a first approximation; the measured-input model below
+  separates the two kinds of wake.
+- `battery.percent` comes from a piecewise Li-ion curve declared at ±10 %. A
+  drop of a few percent says almost nothing; the devkit at ~20 mA drains about
+  1 %/h of a 2000 mAh cell, which is plenty over 72 h.
+
+## 1. Currents by hand
+
+With the multimeter in series with the cell (positive lead of the cell to the
+meter, meter to the board's battery input):
+
+| Quantity | How | Argument |
+|---|---|---|
+| Deep-sleep current | µA or mA range, read after the screen goes dark | `--sleep-ua` |
+| Current during a publishing wake | INA219 at ≥100 Hz, or a logging multimeter; mean over the wake | `--awake-ma` |
+| Length of a publishing wake | from the INA219 trace, rise to fall | `--wake-ms` |
+| Current during a wake without radio | same trace, the wakes between publications | `--quiet-ma` |
+| Length of a wake without radio | same trace | `--quiet-ms` |
+
+A plain multimeter is too slow for the wakes: it gives the sleep current
+reliably and only a rough idea of the wake. Without an INA219, pass only
+`--sleep-ua` and `--awake-ma`; the script then estimates the publishing wake as
+`awake_ms + 8000` and counts every wake as a publishing wake, which is
+pessimistic, and says so.
+
+## 2. The 72 h log
+
+1. Charge the cell fully, connect it, unplug USB and leave the interval at the
+   default 300 s (`/api/v1/config`).
+2. On a computer on the same network, with Python 3.8 or newer and no extra
+   packages:
+
+   ```bash
+   python3 tools/barnowl_log.py 192.168.1.50 --out bench/barnowl-72h.csv
+   ```
+
+   It polls every 2 s, writes one row each time the station publishes a new
+   reading (about every 15 min), and saves `/api/v1/config` next to the CSV
+   as `barnowl-72h.csv.config.json`. `--every 3600` keeps one row per hour
+   instead. It keeps going through sleep, timeouts, Wi-Fi cuts and bad
+   answers, warns on stderr after 30 min without an answer, and appends to an
+   existing CSV, so it can be restarted. Stop it with Ctrl+C.
+3. Leave it 72 h. The computer must not sleep (on Windows: Power settings,
+   "never" on battery and plugged in).
+
+Columns: host time (UTC and epoch), station `now`, `time_synced`, firmware
+version, battery (`present`, `mv`, `percent`, `days_left`, `usb`), power
+(`mode`, `interval_s`, `awake_ms`, `autonomy_days`), sensor (`ok`, `temp_c`,
+`rh_pct`, `pressure_hpa`), active alert ids joined by `+`, network state and
+IP. An empty cell is a `null` from the API.
+
+## 3. The comparison
+
+```bash
+python3 tools/barnowl_autonomy.py bench/barnowl-72h.csv \
+    --sleep-ua 20500 --awake-ma 95 --wake-ms 11800 --quiet-ma 45 --quiet-ms 900
+```
+
+(The numbers above are placeholders for the command line, not measurements.)
+
+It prints, as average current and days from a full cell:
+
+- **firmware model**: README section 7 with the currents stored in `Config`
+  and the logged `awake_ms`; this is what the station shows;
+- **station autonomy_days / percent**: the station's own estimate scaled to a
+  full cell;
+- **measured-input model**: the duty cycle with the currents and wake lengths
+  measured in step 1, one publishing wake plus `publish_every - 1` quiet
+  wakes per cycle, time-weighted if the mode changed to eco or survival;
+- **measured from the cell**: the fitted drop in state of charge over the log,
+  turned into an average current with the rated capacity (`--capacity-mah`,
+  2000 by default or the value in `Config`).
+
+It warns when the log is shorter than 24 h, when the drop is under 10 %, when
+rows were on USB, and when the quiet wakes were not measured. `--json` prints
+the same results for a script.
+
+The cell figure uses the rated capacity, not the real one: an old or
+optimistic cell makes the station look hungrier than it is. If the measured
+currents and the cell disagree by more than the curve error, trust the
+currents and say so.
+
+## 4. Results
+
+| Quantity | Value |
+|---|---|
+| Deep-sleep current | not yet measured |
+| Publishing wake: length and mean current | not yet measured |
+| Wake without radio: length and mean current | not yet measured |
+| Average current, measured-input model | not yet measured |
+| Autonomy from the 72 h log (2000 mAh, days from full) | not yet measured |
+| Firmware model with the shipped `Config` | not yet measured |
+
+Once these are filled in, README section 7 gets the same numbers, ugly or not,
+and the `Config` defaults (`sleep_current_ua`, `awake_current_ma`) are adjusted
+only if the measurement justifies it.
+
+## Tests for the scripts
+
+The scripts have no hardware dependency. Their tests run a fake station that
+answers with the JSON shape of `src/net.rs`, sleeps (503, timeouts, dropped
+connections, broken JSON) and drains a synthetic cell:
+
+```bash
+python3 -m unittest discover -s tools -p "test_*.py"
+```
