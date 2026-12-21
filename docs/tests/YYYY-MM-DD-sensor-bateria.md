@@ -13,7 +13,7 @@ numbers that were not measured.
 | Item | Result |
 |---|---|
 | Date and place | |
-| Firmware | version reported by `/api/v1/now` (expected `0.4.0`): · release flashed: v0.4.0 · SHA-256 of the image checked: yes / no |
+| Firmware | version reported by `/api/v1/now` (expected `0.4.1`): · release flashed: v0.4.1 · SHA-256 of the image checked: yes / no |
 | Board | Ideaspark ESP32-D0WD rev 1.0 · battery connector revision: |
 | Sensor | AHT20 + BMP280 breakout · BMP280 address: `0x76` / `0x77` |
 | DHT11 fitted | yes / no |
@@ -31,7 +31,7 @@ Remarks in one paragraph:
 | Display | `display: SSD1306 at 0x3C ready` | |
 | Sensor | `sensor: ready` | |
 | First loop line | `sensor=true alerts=0000` | |
-| Version | `barnowl 0.4.0` in the boot line and `"version":"0.4.0"` in the API | |
+| Version | `barnowl 0.4.1` in the boot line and `"version":"0.4.1"` in the API | |
 | Storage after flashing over 0.3.1 (if not erased) | Wi-Fi, configuration and history kept; `power.wakes` continues | not applicable / |
 
 Boot log: `data/YYYY-MM-DD/serial-boot.log`
@@ -122,6 +122,7 @@ Photo: `data/YYYY-MM-DD/self-banner.jpg`
 | Gap in `ts` during the outage | none / from to |
 | Samples older than 660 s with `stale: true` | all / some / none |
 | Samples newer than 660 s with `stale: false` | all / some / none |
+| Reset during an outage (0.4.1) | AP after 20 s: yes / no · `~` on the clock: yes / no · joined again without setup after min |
 
 Snapshots: `data/YYYY-MM-DD/wifi-before/`, `data/YYYY-MM-DD/wifi-after/`
 

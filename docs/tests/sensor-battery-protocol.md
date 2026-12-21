@@ -6,13 +6,13 @@ what the firmware should do according to its source code, and what to keep
 for the report. The report itself is a copy of
 [`YYYY-MM-DD-sensor-bateria.md`](YYYY-MM-DD-sensor-bateria.md).
 
-**Status: protocol only.** It was written from the firmware source on `main`
+**Status: in progress.** It was written from the firmware source on `main`
 at `0e1ad92` (21 Dec 2026), updated for the firmware fixes of BO-F1
 (configuration in battery mode, awake-time statistics, mold coverage and the
-bench-mode history) and for release 0.4.0 (section 3.6). **The firmware under
-test is the v0.4.0 release image.** Nothing in this protocol has been run on
-hardware yet. Every "expected" value below is what the code says should
-happen; the test is there to find out whether it does.
+bench-mode history) and for releases 0.4.0 and 0.4.1 (section 3.6). **The
+firmware under test is the v0.4.1 release image**; the first session (steps
+5.2 to 5.7, 21 Dec 2026) ran on v0.4.0. Every "expected" value below is what
+the code says should happen; the test is there to find out whether it does.
 
 Contents:
 
@@ -31,8 +31,8 @@ Contents:
 
 ### 0.1 Before the first day
 
-- [ ] The v0.4.0 release files downloaded and checked (section 5.2, step 1):
-      `barnowl-v0.4.0.bin` and `SHA256SUMS`.
+- [ ] The v0.4.1 release files downloaded and checked (section 5.2, step 1):
+      `barnowl-v0.4.1.bin` and `SHA256SUMS`.
 - [ ] `espflash --version` prints 3.3.x (4.x does not boot this board).
 - [ ] Python 3.8 or newer: `python tools/api_snapshot.py --help` answers from
       the clone (`py` instead of `python` on some Windows installs).
@@ -243,12 +243,12 @@ and ≤ 12 % battery, and stay until 30 % and 17 %.
 ### 3.6 What changed in 0.4.0 and where to check it
 
 Release 0.4.0 changed the firmware in ways that only host tests and the CI
-build have seen. Flash the v0.4.0 release image (section 5.2), not v0.3.1,
+build have seen. Flash the v0.4.1 release image (section 5.2), not v0.3.1,
 and check these during the steps below:
 
 | Change | What to look for | Step |
 |---|---|---|
-| Version | Boot line `barnowl 0.4.0`; `"version":"0.4.0"` in `/api/v1/now` | 5.2 |
+| Version | Boot line `barnowl 0.4.1`; `"version":"0.4.1"` in `/api/v1/now` | 5.2 |
 | Upgrade keeps the storage | Flashed over 0.3.1 without erasing: the Wi-Fi, the configuration and the history are still there, and `power.wakes` continues from the old count | 5.2 |
 | Form bodies and UTF-8 | The setup form works from a phone browser; a network name with `ñ` or an accent is joined | 5.3 |
 | History size | After 24 h of history, `GET /api/v1/history?hours=24` answers in full and the station keeps running (the JSON is about 40 KiB on a 72 KiB heap shared with Wi-Fi) | 5.6 (end) |
@@ -259,6 +259,17 @@ and check these during the steps below:
 | Station counters | `power.wakes` grows by one per battery wake; `power.total_awake_s` grows by about the wake length | 5.10, BO-T2 |
 | 16 ADC reads | `battery.mv` moves less from wake to wake than on v0.3.1 | 5.9, 5.10, BO-T2 |
 | Eco/survival hysteresis | `power.mode` turns to `eco` at 25 % or less and does not go back to `normal` below 30 %; no alternation on consecutive wakes | end of BO-T2 |
+
+Release 0.4.1 fixed what the first session on v0.4.0 showed:
+
+| Change | What to look for | Step |
+|---|---|---|
+| Upgrade from 0.4.0 | The Wi-Fi, the configuration and the history are still there; `power.wakes` continues | 5.2 |
+| Wi-Fi kept after a failed join | A reset during an outage opens `barnowl-setup` without forgetting the network; after 10 min, or on a reset, the station joins it again | 5.8 |
+| Trends after a long outage | After more than 2 h switched off (6 h for pressure), no arrow until half a window of new samples exists (30 min; 90 min for pressure) | 5.2 |
+| Clock after a power loss | After EN or a power cut, `~` and `time_synced: false` until SNTP answers; with the network up this lasts a few seconds | 5.3, 5.8 |
+| DHT11 retried | If the boot log says `dht11: not found on GPIO4` with the DHT11 fitted, the humidity still appears in the API within a minute, without a reset | 5.2 |
+| Stuck AHT20 | Humidity is never 100 % because of a stuck AHT20: with the DHT11 unplugged, the API reports `null` and `self` is active | 5.7 (optional) |
 
 `tools/api_snapshot.py` prints the version, `wakes`, `total_awake_s` and each
 active alert with its onset (`self@1797193538`) on every line, which is enough
@@ -290,8 +301,8 @@ are for the owner to decide.
 8. **Wi-Fi failures erase the credentials.** In bench mode, a boot that gets
    no IP in 20 s erases them at once; in battery mode, 6 failed publish
    attempts in a row do (90 min with the defaults). Relevant to section 5.8.
-   Fixed after 0.4.0 by BO-F4 (not yet checked on a board): the network is
-   kept and tried again after 10 min or on a reset.
+   Fixed in 0.4.1 (not yet checked on a board): the network is kept and
+   tried again after 10 min or on a reset.
 9. **Partial sensor and the API:** when one channel is missing, the OLED still
    shows the channels that work, but `/api/v1/now` reports all three as `null`
    (it filters on the complete-reading flag).
@@ -302,8 +313,8 @@ are for the owner to decide.
 12. **A stuck AHT20 can show 100 %RH.** In 0.4.0 the DHT11 backup is probed
     once per boot; if that read is lost, an AHT20 with a saturated humidity
     channel is reported as 100 % and would raise `mold`. Before section 5.6,
-    check that the humidity is not 100 %. Fixed after 0.4.0 by BO-F4 (not yet
-    checked on a board).
+    check that the humidity is not 100 %. Fixed in 0.4.1 (not yet checked on
+    a board).
 
 ## 5. Procedure
 
@@ -337,21 +348,21 @@ Keep: a photo of the wiring.
 
 ### 5.2 Flash and boot log
 
-1. Download `barnowl-v0.4.0.bin` and `SHA256SUMS` from the
-   [v0.4.0 release](https://github.com/techmiguel/barnowl/releases/tag/v0.4.0)
+1. Download `barnowl-v0.4.1.bin` and `SHA256SUMS` from the
+   [v0.4.1 release](https://github.com/techmiguel/barnowl/releases/tag/v0.4.1)
    and check the image before flashing it.
 
    Linux or macOS:
 
    ```sh
-   sha256sum -c SHA256SUMS --ignore-missing     # must print "barnowl-v0.4.0.bin: OK"
+   sha256sum -c SHA256SUMS --ignore-missing     # must print "barnowl-v0.4.1.bin: OK"
    ```
 
    Windows (cmd), in the download folder:
 
    ```bat
-   certutil -hashfile barnowl-v0.4.0.bin SHA256
-   findstr barnowl-v0.4.0.bin SHA256SUMS
+   certutil -hashfile barnowl-v0.4.1.bin SHA256
+   findstr barnowl-v0.4.1.bin SHA256SUMS
    ```
 
    The two hashes must be the same (`certutil` may print it in groups or in
@@ -360,7 +371,7 @@ Keep: a photo of the wiring.
    board):
 
    ```sh
-   espflash write-bin --chip esp32 --port <port> 0x0 barnowl-v0.4.0.bin
+   espflash write-bin --chip esp32 --port <port> 0x0 barnowl-v0.4.1.bin
    ```
 
    `<port>` is `COM4` or similar on Windows, `/dev/ttyUSB0` on Linux. The
@@ -375,13 +386,13 @@ Keep: a photo of the wiring.
 4. Open the monitor at 115200 and reset the board:
    `espflash monitor --chip esp32 --port <port>`.
 
-Expected (section 3.5): the first line starts with `barnowl 0.4.0`; `i2c: device at 0x38`, `0x3C`, and `0x76` or `0x77`;
+Expected (section 3.5): the first line starts with `barnowl 0.4.1`; `i2c: device at 0x38`, `0x3C`, and `0x76` or `0x77`;
 `display: SSD1306 at 0x3C ready`; `sensor: ready`; with no Wi-Fi configured,
 `wifi: provisioning AP 'barnowl-setup' at http://192.168.4.1/`. The loop line
 should show `sensor=true alerts=0000`.
 
 Keep: the boot log, which addresses answered, the `version` reported by
-`/api/v1/now` (it must be `0.4.0`), the SHA-256 check and, if the storage was
+`/api/v1/now` (it must be `0.4.1`), the SHA-256 check and, if the storage was
 not erased, whether the configuration and history from 0.3.1 were still there.
 
 ### 5.3 Provisioning and clock
@@ -516,9 +527,7 @@ Bench mode.
 
 1. Take a snapshot. Note the newest `ts`.
 2. Switch off the router's Wi-Fi (or the access point the station uses) for
-   **15 min**. **Do not reset the board during the outage:** a bench-mode
-   boot without an IP in 20 s erases the Wi-Fi credentials and starts the
-   provisioning AP (section 4, point 8).
+   **15 min**. Do not reset the board during this outage; step 6 does.
 3. During the outage the serial log keeps printing a line every 5 s and the
    OLED keeps updating; the header still shows the IP (section 4, point 5).
 4. Switch the Wi-Fi back on. The station reconnects on its own (the Wi-Fi
@@ -528,9 +537,14 @@ Bench mode.
    every 5 s), and
    every sample older than 660 s has `"stale": true`, including those measured
    before the outage (section 3.4).
+6. Wi-Fi kept (0.4.1): switch the Wi-Fi off again and press EN. Expected:
+   after 20 s `wifi: falling back to provisioning AP`, the OLED shows the
+   setup AP, and the clock shows `~`. Switch the Wi-Fi back on. Expected:
+   about 10 min after the boot, `wifi: retrying the saved network`, and the
+   station joins the network with no new setup. A reset joins it at once.
 
-Keep: the two snapshots, the outage start and end times, and the reconnection
-time.
+Keep: the two snapshots, the outage start and end times, the reconnection
+time, and for step 6 the time the station took to join again.
 
 ### 5.9 Battery divider and reading (owner only)
 
@@ -588,7 +602,7 @@ expected percent.
    survives the sleep between windows:
    `python tools/barnowl_log.py <ip> --out docs/tests/data/<date>/battery.csv`.
    Over at least 10 wakes, record `awake_ms`, `power_mode`, `battery_days_left`
-   and `autonomy_days`. Checks for 0.4.0 (section 3.6): `version` is `0.4.0`;
+   and `autonomy_days`. Checks for 0.4.0 (section 3.6): `version` is `0.4.1`;
    `wakes` grows by one per row (every wake publishes with `publish=1`);
    `total_awake_s` grows by about the length of a wake; one `t=...` line per
    wake in the serial log.
