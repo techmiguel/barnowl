@@ -34,7 +34,7 @@ first measurement is published, `503 busy` when a change is already staged.
 ```json
 {
   "station": "barnowl",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "now": 1797193538,
   "time_synced": true,
   "sensor": {
@@ -86,8 +86,8 @@ The values above are an illustration of the format, not a measurement.
 | `power.total_awake_s` | Seconds awake across battery wakes, quiet ones included. Its change over a log divided by the elapsed time is the measured duty cycle. |
 | `network.state` | `online`, `connecting`, `ap` or `off`. |
 
-`awake_ms_avg`, `wakes` and `total_awake_s` are reported by firmware newer
-than 0.3.1. They come from the statistics carried across deep sleep and
+`awake_ms_avg`, `wakes` and `total_awake_s` are reported by firmware 0.4.0
+and later. They come from the statistics carried across deep sleep and
 written to flash at most once per hour, so a power cut sends them back to the
 last hourly save.
 

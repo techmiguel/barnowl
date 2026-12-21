@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for barnowl_log.py and barnowl_autonomy.py against a fake station.
+"""Tests for the bench tools (barnowl_log.py, barnowl_autonomy.py, api_snapshot.py).
 
 The fake station answers /api/v1/now with the same JSON shape that
 src/net.rs builds, and can be told to sleep (503, timeout, garbage) so the
@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import api_snapshot as snapshot  # noqa: E402
 import barnowl_autonomy as autonomy  # noqa: E402
 import barnowl_log as logger  # noqa: E402
 
@@ -33,7 +34,7 @@ def now_json(now: int, mv: int, percent: int, mode: str = "normal", awake_ms: in
     return json.dumps(
         {
             "station": "barnowl",
-            "version": "0.3.1",
+            "version": "0.4.0",
             "now": now,
             "time_synced": True,
             "sensor": {
@@ -189,7 +190,7 @@ class LoggerTests(unittest.TestCase):
         self.assertEqual(first["awake_ms"], "3100")
         self.assertEqual(first["autonomy_days"], "3.21")
         self.assertEqual(first["alerts_active"], "rain+self")
-        self.assertEqual(first["version"], "0.3.1")
+        self.assertEqual(first["version"], "0.4.0")
         with open(self.out + ".config.json", encoding="utf-8") as handle:
             config = json.load(handle)
         self.assertEqual(config["publish_every"], 3)
@@ -350,6 +351,24 @@ class AutonomyTests(unittest.TestCase):
             # Host timestamps are milliseconds apart here, so only check it runs.
             text = autonomy.report(autonomy.analyse(rows, settings, args()), settings)
             self.assertIn("firmware model", text)
+
+
+class SnapshotSummaryTests(unittest.TestCase):
+    def test_summary_shows_version_counters_and_onsets(self):
+        line = snapshot.summary(json.loads(now_json(10_000, 3900, 80)))
+        self.assertIn("v=0.4.0", line)
+        self.assertIn(f"wakes={10_000 // 300} total_awake_s={10_000 // 100}", line)
+        self.assertIn(f"alerts=rain@{10_000 - 600}+self@{10_000 - 60}", line)
+
+    def test_summary_of_older_firmware_without_counters(self):
+        now = json.loads(now_json(10_000, 3900, 80))
+        for key in ("wakes", "total_awake_s", "awake_ms_avg"):
+            del now["power"][key]
+        for alert in now["alerts"]:
+            alert["active"] = False
+        line = snapshot.summary(now)
+        self.assertIn("wakes=None total_awake_s=None", line)
+        self.assertTrue(line.endswith("alerts=-"))
 
 
 if __name__ == "__main__":

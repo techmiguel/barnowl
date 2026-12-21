@@ -19,10 +19,10 @@ forecast.
 
 | | |
 |---|---|
-| **Firmware** | [v0.3.1](https://github.com/techmiguel/barnowl/releases/latest): merged image, ELF and SHA-256 sums, built by CI from the tag |
+| **Firmware** | [v0.4.0](https://github.com/techmiguel/barnowl/releases/latest): merged image, ELF and SHA-256 sums, built by CI from the tag ([changes](CHANGELOG.md)) |
 | **Decision logic** | `barnowl-core`: `no_std`, no dependencies, no `unsafe`; 80 unit tests, 18 property tests and a replayed day on the host, on every push |
 | **Tested on the board** | Boot, OLED, provisioning AP and DHCP, API, persisted configuration, deep sleep, flash journal (devkit, without sensor or cell) |
-| **Not yet tested on the board** | Real AHT20/BMP280, the cell and its divider, SNTP, autonomy, and the fixes after v0.3.1: bench test in progress ([protocol](docs/tests/sensor-battery-protocol.md)) |
+| **Not yet tested on the board** | Real AHT20/BMP280, the cell and its divider, SNTP, autonomy, and every change in 0.4.0: bench test of the v0.4.0 image in progress ([protocol](docs/tests/sensor-battery-protocol.md)) |
 | **Low-power board** | [barnowl-lp](hardware/README.md): KiCad 10 design, kicad-verify fab gate PASS, ~15–17 µA asleep **estimated**. Not fabricated |
 
 Contents: [quick start](#1-quick-start) · [how it works](#2-how-it-works) ·
@@ -40,13 +40,15 @@ You need the board (section 3), a USB cable and
 (not 4.x: its bootloader needs ESP32 rev 3).
 
 ```sh
-# from the latest release: barnowl-vX.Y.Z.bin and SHA256SUMS
+# from the latest release: barnowl-v0.4.0.bin and SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-espflash write-bin --chip esp32 --port /dev/ttyUSB0 0x0 barnowl-v0.3.1.bin
+espflash write-bin --chip esp32 --port /dev/ttyUSB0 0x0 barnowl-v0.4.0.bin
 espflash monitor --chip esp32 --port /dev/ttyUSB0
 ```
 
-(`COM4` or similar on Windows.) The image holds bootloader, partition table
+On Windows the port is `COM4` or similar, and `certutil -hashfile
+barnowl-v0.4.0.bin SHA256` prints the hash to compare with the line in
+`SHA256SUMS`. The image holds bootloader, partition table
 and application and goes at `0x0`; it stops before the `storage` partition,
 so the journal and the configuration survive an update.
 
@@ -156,8 +158,8 @@ the OLED and an onset time.
 | Mode | When | What changes |
 |---|---|---|
 | normal | battery > 25 % | configured interval (300 s), publish every 3rd wake |
-| eco | battery ≤ 25 %, until it is back to 30 % | interval ×2, publish half as often, `ECO` on screen |
-| survival | battery ≤ 12 %, until it is back to 17 % | interval ×4, publish a quarter as often, `SOS` on screen |
+| eco | battery ≤ 25 %, until it is back to 30 % | interval ×2, Wi-Fi every 6th wake (once an hour by default), `ECO` on screen |
+| survival | battery ≤ 12 %, until it is back to 17 % | interval ×4, Wi-Fi every 12th wake (every 4 h by default), `SOS` on screen |
 | bench | USB without a cell, or no Wi-Fi configured | never sleeps, HTTP all the time, measures every 5 s, one history entry per interval |
 | provisioning | no credentials | open AP `barnowl-setup`, DHCP and setup form |
 
@@ -288,7 +290,7 @@ or in the router.
 | Unit tests (80) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
 | Property tests (18) | `core/tests/properties.rs` | Formats roundtrip and reject any single flipped bit, decoders never panic on arbitrary bytes, the ring keeps order, rising pressure never means rain, and restoring alerts from the journal on every wake matches a station that never sleeps |
 | Replay | `core/examples/replay.rs` | 24 synthetic hours through the rules, printed as the alert timeline |
-| Bench tools (13) | `tools/test_tools.py` | Logger and autonomy comparison against a fake station |
+| Bench tools (15) | `tools/test_tools.py` | Logger, autonomy comparison and snapshot summary against a fake station |
 | Firmware build | CI | `cargo build --release` for `xtensa-esp32-none-elf`, image size in the summary |
 | Board design | CI (`hw-verify`) | kicad-verify fab gate on `hardware/` |
 

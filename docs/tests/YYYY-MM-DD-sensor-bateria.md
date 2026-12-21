@@ -13,7 +13,7 @@ numbers that were not measured.
 | Item | Result |
 |---|---|
 | Date and place | |
-| Firmware | version reported by `/api/v1/now`: · commit or release flashed: |
+| Firmware | version reported by `/api/v1/now` (expected `0.4.0`): · release flashed: v0.4.0 · SHA-256 of the image checked: yes / no |
 | Board | Ideaspark ESP32-D0WD rev 1.0 · battery connector revision: |
 | Sensor | AHT20 + BMP280 breakout · BMP280 address: `0x76` / `0x77` |
 | DHT11 fitted | yes / no |
@@ -31,6 +31,8 @@ Remarks in one paragraph:
 | Display | `display: SSD1306 at 0x3C ready` | |
 | Sensor | `sensor: ready` | |
 | First loop line | `sensor=true alerts=0000` | |
+| Version | `barnowl 0.4.0` in the boot line and `"version":"0.4.0"` in the API | |
+| Storage after flashing over 0.3.1 (if not erased) | Wi-Fi, configuration and history kept; `power.wakes` continues | not applicable / |
 
 Boot log: `data/YYYY-MM-DD/serial-boot.log`
 
@@ -43,6 +45,7 @@ Boot log: `data/YYYY-MM-DD/serial-boot.log`
 | SNTP | `sntp: clock synced`, `time_synced: true` | |
 | Time from boot to synced clock | — | s |
 | Time-zone offset entered | — | min |
+| Network name with `ñ` or an accent (optional) | joined, new IP shown, dashboard opens from the hotspot | not done / |
 
 ## 5.4 Comparison with the reference (1 h)
 
@@ -104,6 +107,7 @@ Photo: `data/YYYY-MM-DD/mold-banner.jpg`
 |---|---|---|
 | Breakout unplugged | `! REVISAR ESTACION`, `--.-C`, `----`, `HR --%`, `sensor=false alerts=1000`, API `ok:false`, `self` active | |
 | Breakout plugged back, no reset | not defined by the code (no re-probe in bench mode) | readings came back: yes / no, after s |
+| Trends after the replug | `unknown` or `stable`, no arrow from the failed reads | |
 | After reset (if needed) | `sensor: ready`, `self` clears | |
 
 Photo: `data/YYYY-MM-DD/self-banner.jpg`
@@ -121,9 +125,13 @@ Photo: `data/YYYY-MM-DD/self-banner.jpg`
 
 Snapshots: `data/YYYY-MM-DD/wifi-before/`, `data/YYYY-MM-DD/wifi-after/`
 
+History after 24 h without a reset (end of 5.6): samples returned , station still answering: yes / no.
+
 ## 5.9 Battery divider and reading
 
 Divider: kΩ / kΩ, capacitor nF. Charger: . Cell: (capacity, protection).
+
+Split POST (`curl -H "Expect: 100-continue" -d "power=1"`): answer , `power_override` after the reboot (expected 1): .
 
 | Time | Charging | Multimeter at the cell (V) | `battery.mv` | Error (mV) | `percent` | Curve percent for the multimeter voltage |
 |---|---|---|---|---|---|---|
@@ -145,8 +153,21 @@ Configuration: interval s, publish every wakes.
 | `power.mode` | |
 | `battery.days_left` / `power.autonomy_days` | / |
 | OLED off during sleep | yes / no |
+| `version` in the logger CSV | |
+| `wakes` grows by one per row | yes / no |
+| `total_awake_s` growth per wake (s) | |
+| One `t=...` line per wake in the serial log | yes / no |
+| History entries per wake (snapshot `--hours 1`) | |
 
-Log of two or three wakes: `data/YYYY-MM-DD/serial-battery.log`
+Onset across deep sleep, sensor unplugged for at least three wakes:
+
+| Window | Time | `self` active | `since` | `ts` of the first wake without the sensor |
+|---|---|---|---|---|
+| First snapshot | | | | |
+| Second snapshot | | | | |
+| After the replug | | expected no | — | — |
+
+Logger CSV: `data/YYYY-MM-DD/battery.csv` · Log of two or three wakes: `data/YYYY-MM-DD/serial-battery.log`
 
 ## 5.11 Rain alert
 

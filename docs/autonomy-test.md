@@ -4,6 +4,15 @@ How to measure what the station really draws and how long a cell lasts, and
 how to compare that with the duty-cycle model in README section 5. Nothing in
 this file has been measured yet: every result below is **not yet measured**.
 
+**Firmware under test: the v0.4.0 release image**, flashed and checked as in
+[the bench protocol, section 5.2](tests/sensor-battery-protocol.md#52-flash-and-boot-log).
+Run this test after BO-T1 (the protocol's section 0 gives the order), with the
+defaults restored (protocol section 6: `interval_s` 300, `publish_every` 3,
+`power_override` 0). How long it takes: about an hour for the currents in
+step 1, a full charge of the cell, then 72 h of logging. Eco mode and the
+low-battery alert appear only near the end of the discharge, which on the
+devkit may come after 72 h: keep the logger running past 72 h to see them.
+
 Lithium cells: use a protected cell and a charger with protection, never leave
 a charging cell unattended, and do not short the cell through the meter (start
 on the 10 A / mA range before moving to µA).
@@ -11,8 +20,8 @@ on the 10 A / mA range before moving to µA).
 ## What the station can and cannot tell you
 
 - `/api/v1/now` gives `battery.mv`, `battery.percent`, `power.mode`,
-  `power.interval_s`, `power.awake_ms` and `power.autonomy_days`. After
-  firmware 0.3.1 it also gives the station's own counters: `power.wakes`
+  `power.interval_s`, `power.awake_ms` and `power.autonomy_days`. From
+  firmware 0.4.0 on it also gives the station's own counters: `power.wakes`
   (boots, one per wake on battery), `power.total_awake_s` (seconds awake
   across those wakes, HTTP window and quiet wakes included, counted on battery
   only) and `power.awake_ms_avg` (the moving average behind `autonomy_days`).
@@ -20,7 +29,9 @@ on the 10 A / mA range before moving to µA).
 - In battery mode the station is reachable only while awake. It joins the
   Wi-Fi on every `publish_every`-th wake (3 by default: every 15 min at
   300 s) and answers HTTP for about 8 s after measuring. On the other wakes the
-  radio stays off.
+  radio stays off. In eco mode (≤ 25 %) both the interval and the number of
+  wakes between publications double, so the station answers once an hour; in
+  survival (≤ 12 %) once every 4 h.
 - `awake_ms` is taken from boot to the end of the measurement, on the wake that
   published. It includes the Wi-Fi association, DHCP and SNTP of that wake, but
   **not** the 8 s HTTP window that follows, nor the ROM and second-stage
@@ -50,7 +61,7 @@ meter, meter to the board's battery input):
 
 A plain multimeter is too slow for the wakes: it gives the sleep current
 reliably and only a rough idea of the wake. Without an INA219, pass only
-`--sleep-ua` and `--awake-ma`. With firmware newer than 0.3.1 the script then
+`--sleep-ua` and `--awake-ma`. With firmware 0.4.0 or later the script then
 takes the mean wake from the station's counters (every wake, quiet ones
 included). With older firmware it estimates the publishing wake as
 `awake_ms + 8000` and counts every wake as a publishing wake, which is
@@ -75,6 +86,26 @@ pessimistic. It says which one it used.
    existing CSV, so it can be restarted. Stop it with Ctrl+C.
 3. Leave it 72 h. The computer must not sleep (on Windows: Power settings,
    "never" on battery and plugged in).
+
+On Windows (cmd), from the clone: `python tools\barnowl_log.py 192.168.1.50
+--out bench\barnowl-72h.csv` (or `py` instead of `python`).
+
+What the log should show with 0.4.0, row by row (the check list of the
+protocol's section 3.6):
+
+- `version` is `0.4.0` on every row.
+- `wakes` grows by `publish_every` between consecutive rows (3 in normal
+  mode, 6 in eco), because every wake on the cell is a boot and only every third one
+  publishes. A jump back means the station lost power and restarted from its
+  last hourly copy.
+- `total_awake_s` grows on every row, quiet wakes included; its growth divided
+  by the growth of `wakes` is the mean wake.
+- `battery_mv` moves by less from row to row than it did with v0.3.1 (16 ADC reads
+  instead of one).
+- Towards the end, `power_mode` changes to `eco` once, at or below 25 %, and does
+  not go back to `normal` on the next rows (it would need 30 %). Rows then
+  come once an hour, and the logger may warn about 30 min without an answer.
+- At 15 % or less the `self` alert is active (`alerts_active` column).
 
 Columns: host time (UTC and epoch), station `now`, `time_synced`, firmware
 version, battery (`present`, `mv`, `percent`, `days_left`, `usb`), power
@@ -125,6 +156,8 @@ currents and say so.
 | Average current, measured-input model | not yet measured |
 | Autonomy from the 72 h log (2000 mAh, days from full) | not yet measured |
 | Firmware model with the shipped `Config` | not yet measured |
+| Battery percent at which `eco` started; any return to `normal` before 30 % | not yet measured |
+| `self` alert at 15 % or less | not yet measured |
 
 Once these are filled in, README section 5 gets the same numbers, ugly or not,
 and the `Config` defaults (`sleep_current_ua`, `awake_current_ma`) are adjusted

@@ -14,7 +14,7 @@ pub const CONFIG_MAGIC: u32 = 0x424E_5731; // "BNW1"
 pub const CONFIG_VERSION: u8 = 1;
 /// Size of an encoded configuration, bytes.
 pub const CONFIG_LEN: usize = 160;
-/// Statistics layout written after 0.3.1: adds the sub-second remainder of
+/// Statistics layout written from 0.4.0 on: adds the sub-second remainder of
 /// the awake total. Version 1 images ("STA1") are still read.
 pub const STATS_MAGIC: u32 = 0x5354_4132; // "STA2"
 /// Statistics layout up to 0.3.1, without the awake remainder.

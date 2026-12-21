@@ -144,7 +144,7 @@ def row_from_now(data: Dict[str, Any], host_epoch: float) -> Dict[str, str]:
         "power_mode": _get(data, "power", "mode"),
         "interval_s": _get(data, "power", "interval_s"),
         "awake_ms": _get(data, "power", "awake_ms"),
-        # Firmware newer than 0.3.1; empty cells on older firmware.
+        # Firmware 0.4.0 and later; empty cells on older firmware.
         "awake_ms_avg": _get(data, "power", "awake_ms_avg"),
         "wakes": _get(data, "power", "wakes"),
         "total_awake_s": _get(data, "power", "total_awake_s"),
