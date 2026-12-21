@@ -2,21 +2,32 @@
 
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
-## Unreleased
+## 0.4.0 · 2026-12-21
 
-Firmware (host tests and the ESP32 build in CI; not yet tested on a board)
-- Alert onsets survive deep sleep: each battery wake rebuilds them from the journal instead of moving `since` to the previous wake.
-- Trends never use a failed reading as their reference.
-- A battery wake reads the sensors once and records one sample (it read them twice and served two entries a second apart).
-- Eco and survival modes are left at 30 % and 17 % instead of 25 % and 12 %, and the cell voltage is the mean of 16 ADC reads. Battery-mode behaviour change.
-- `total_awake_s` keeps sub-second wakes (statistics layout `STA2`; `STA1` is still read). `/api/v1/now` adds `power.awake_ms_avg`, `power.wakes` and `power.total_awake_s`.
-- HTTP: a POST whose body arrives in a second TCP segment is read whole; form values are decoded as UTF-8 (an SSID with `ñ` works) and refused when they are not; the SSID is escaped in `/api/v1/config`.
+Minor version: `/api/v1/now` gains fields and the statistics in flash move to
+a new layout. Built and tested on the host and in CI (ESP32 build included);
+**none of it has been tested on a board yet**. The bench protocol in
+`docs/tests/` lists what to check.
+
+Firmware
+- Alert onsets survive deep sleep: each battery wake rebuilds `since` from the run of journal samples that carry the alert, instead of moving it to the previous wake.
+- Trends never use a failed reading (stored as zeros) as their reference.
+- A battery wake reads the sensors once and records one sample; it read them twice and served two history entries a second apart.
+- Eco and survival modes are still entered at 25 % and 12 %, and are now left at 30 % and 17 %. The cell voltage is the mean of 16 ADC reads instead of one. Battery-mode behaviour change.
+- `total_awake_s` keeps the sub-second remainder of each wake, so wakes shorter than 500 ms no longer count as zero (statistics layout `STA2`).
+- `/api/v1/now` adds `power.awake_ms_avg`, `power.wakes` and `power.total_awake_s`.
+- HTTP: a POST whose body arrives in a later TCP segment is read whole (browsers did this and got `ssid required` or an empty change); form values are decoded as UTF-8, so an SSID or password with `ñ` or an accent works, and a value that is not UTF-8 is refused with `400`; the SSID is escaped in `/api/v1/config`.
+
+Upgrading from 0.3.1
+- Flash the image at `0x0` as before; the `storage` partition is kept. The configuration, Wi-Fi credentials and journal carry over, and `STA1` statistics are read and rewritten as `STA2`.
+- Going back to 0.3.1 keeps the configuration and journal but resets the statistics, because 0.3.1 cannot read `STA2`.
 
 Tooling and docs
-- CI runs on every branch, tests the bench tools on Python 3.8 and 3.12, builds the API docs, replays a synthetic day and reports the firmware size.
-- Property tests for the flash formats, the history ring, the alert rules and the HTTP helpers; `core/examples/replay.rs`.
-- The bench logger records the station's wake counters, and the autonomy script uses them for the real duty cycle.
-- README rewritten around status, quick start from the release image and the bench results still to fill in; new `docs/design.md`, `docs/api.md`, `SECURITY.md`, `CONTRIBUTING.md`, issue templates; every public item of `barnowl-core` is documented.
+- CI runs on every branch, cancels superseded runs, tests the bench tools on Python 3.8 and 3.12, builds the API docs with warnings as errors, replays a synthetic day and reports the firmware size. The Xtensa toolchain install gets a token in CI and in the release workflow (anonymous API rate limit), and the release notes say how to check the image's SHA-256 on Windows.
+- Property tests for the flash formats, the history ring, the alert rules, the mode hysteresis and the HTTP helpers; `core/examples/replay.rs` runs 24 synthetic hours through the rules.
+- The bench logger records the station's wake counters, and the autonomy script uses them for the real duty cycle; `api_snapshot.py` prints the version, the counters and the onset of each active alert.
+- README rewritten around status, quick start from the release image and the bench results still to fill in; new `docs/design.md`, `docs/api.md`, `SECURITY.md`, `CONTRIBUTING.md` and issue templates; every public item of `barnowl-core` is documented.
+- The bench protocol flashes the v0.4.0 image (with its SHA-256 check), says what to check for each change above, and adds a schedule and a checklist.
 
 ## 0.3.1 · 2026-12-21
 Firmware
