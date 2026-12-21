@@ -2,7 +2,7 @@
 
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
-## 0.3.1 · unreleased
+## 0.3.1 · 2026-12-21
 Firmware
 - The firmware and the core report their real version (0.3.1); tags v0.1.1 to v0.3.0 still reported 0.1.0.
 - Battery mode: a configuration posted during the publish window is applied (with a reset when the window closes) instead of being acknowledged and dropped.
