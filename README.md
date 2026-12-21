@@ -161,7 +161,7 @@ the OLED and an onset time.
 | eco | battery ≤ 25 %, until it is back to 30 % | interval ×2, Wi-Fi every 6th wake (once an hour by default), `ECO` on screen |
 | survival | battery ≤ 12 %, until it is back to 17 % | interval ×4, Wi-Fi every 12th wake (every 4 h by default), `SOS` on screen |
 | bench | USB without a cell, or no Wi-Fi configured | never sleeps, HTTP all the time, measures every 5 s, one history entry per interval |
-| provisioning | no credentials | open AP `barnowl-setup`, DHCP and setup form |
+| provisioning | no credentials, or the saved network failed (10 min, then it is tried again) | open AP `barnowl-setup`, DHCP and setup form |
 
 ---
 
@@ -278,7 +278,8 @@ not boot with it (`chip revision check failed`).
 
 If the Wi-Fi credentials are wrong, the station returns to the provisioning
 access point after 20 s in bench mode, or after six failed publish wakes on
-battery. There is no mDNS: find the address in the serial log, on the OLED
+battery. The saved network is kept: the station tries it again after 10 minutes
+or on a reset. There is no mDNS: find the address in the serial log, on the OLED
 or in the router.
 
 ---
@@ -287,7 +288,7 @@ or in the router.
 
 | Suite | Where | What |
 |---|---|---|
-| Unit tests (80) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
+| Unit tests (81) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
 | Property tests (18) | `core/tests/properties.rs` | Formats roundtrip and reject any single flipped bit, decoders never panic on arbitrary bytes, the ring keeps order, rising pressure never means rain, and restoring alerts from the journal on every wake matches a station that never sleeps |
 | Replay | `core/examples/replay.rs` | 24 synthetic hours through the rules, printed as the alert timeline |
 | Bench tools (15) | `tools/test_tools.py` | Logger, autonomy comparison and snapshot summary against a fake station |

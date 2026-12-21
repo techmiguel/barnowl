@@ -2,6 +2,15 @@
 
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
+## Unreleased
+
+Not yet tested on a board.
+
+Firmware
+- A failed join no longer erases the saved network. The station opens `barnowl-setup` for 10 minutes and then tries the saved network again; a power cycle or a reset also tries it.
+- The DHT11 backup is retried while the station runs. One lost read at boot used to disable it until the next reset.
+- An AHT20 whose humidity is stuck at full scale is no longer reported as 100 %RH when the DHT11 does not answer: the humidity is missing and the station-health alert is raised.
+
 ## 0.4.0 · 2026-12-21
 
 Minor version: `/api/v1/now` gains fields and the statistics in flash move to
