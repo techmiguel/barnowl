@@ -1,7 +1,7 @@
 # Measuring consumption and autonomy
 
 How to measure what the station really draws and how long a cell lasts, and
-how to compare that with the duty-cycle model in README section 7. Nothing in
+how to compare that with the duty-cycle model in README section 5. Nothing in
 this file has been measured yet: every result below is **not yet measured**.
 
 Lithium cells: use a protected cell and a charger with protection, never leave
@@ -94,7 +94,7 @@ python3 tools/barnowl_autonomy.py bench/barnowl-72h.csv \
 
 It prints, as average current and days from a full cell:
 
-- **firmware model**: README section 7 with the currents stored in `Config`
+- **firmware model**: README section 5 with the currents stored in `Config`
   and the logged `awake_ms`. The station's own figure uses a moving average
   of whole wakes instead (next line), so the two can differ;
 - **station autonomy_days / percent**: the station's own estimate scaled to a
@@ -126,7 +126,7 @@ currents and say so.
 | Autonomy from the 72 h log (2000 mAh, days from full) | not yet measured |
 | Firmware model with the shipped `Config` | not yet measured |
 
-Once these are filled in, README section 7 gets the same numbers, ugly or not,
+Once these are filled in, README section 5 gets the same numbers, ugly or not,
 and the `Config` defaults (`sleep_current_ua`, `awake_current_ma`) are adjusted
 only if the measurement justifies it.
 

@@ -8,9 +8,12 @@
 //! DHT11 frame: humidity integer, humidity decimal, temperature integer,
 //! temperature decimal (bit 7 is the sign), checksum.
 
+/// One decoded DHT11 frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reading {
+    /// Temperature in degrees Celsius (1 C resolution on most parts).
     pub temp_c: f32,
+    /// Relative humidity in percent.
     pub rh_pct: f32,
 }
 

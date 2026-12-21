@@ -2,6 +2,22 @@
 
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
+## Unreleased
+
+Firmware (host tests and the ESP32 build in CI; not yet tested on a board)
+- Alert onsets survive deep sleep: each battery wake rebuilds them from the journal instead of moving `since` to the previous wake.
+- Trends never use a failed reading as their reference.
+- A battery wake reads the sensors once and records one sample (it read them twice and served two entries a second apart).
+- Eco and survival modes are left at 30 % and 17 % instead of 25 % and 12 %, and the cell voltage is the mean of 16 ADC reads. Battery-mode behaviour change.
+- `total_awake_s` keeps sub-second wakes (statistics layout `STA2`; `STA1` is still read). `/api/v1/now` adds `power.awake_ms_avg`, `power.wakes` and `power.total_awake_s`.
+- HTTP: a POST whose body arrives in a second TCP segment is read whole; form values are decoded as UTF-8 (an SSID with `ñ` works) and refused when they are not; the SSID is escaped in `/api/v1/config`.
+
+Tooling and docs
+- CI runs on every branch, tests the bench tools on Python 3.8 and 3.12, builds the API docs, replays a synthetic day and reports the firmware size.
+- Property tests for the flash formats, the history ring, the alert rules and the HTTP helpers; `core/examples/replay.rs`.
+- The bench logger records the station's wake counters, and the autonomy script uses them for the real duty cycle.
+- README rewritten around status, quick start from the release image and the bench results still to fill in; new `docs/design.md`, `docs/api.md`, `SECURITY.md`, `CONTRIBUTING.md`, issue templates; every public item of `barnowl-core` is documented.
+
 ## 0.3.1 · 2026-12-21
 Firmware
 - The firmware and the core report their real version (0.3.1); tags v0.1.1 to v0.3.0 still reported 0.1.0.

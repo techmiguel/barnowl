@@ -8,47 +8,73 @@
 use crate::alerts::Thresholds;
 use crate::sample::crc16_ccitt;
 
+/// Marks a configuration image.
 pub const CONFIG_MAGIC: u32 = 0x424E_5731; // "BNW1"
+/// Layout version of the configuration image.
 pub const CONFIG_VERSION: u8 = 1;
+/// Size of an encoded configuration, bytes.
 pub const CONFIG_LEN: usize = 160;
 /// Statistics layout written after 0.3.1: adds the sub-second remainder of
 /// the awake total. Version 1 images ("STA1") are still read.
 pub const STATS_MAGIC: u32 = 0x5354_4132; // "STA2"
 /// Statistics layout up to 0.3.1, without the awake remainder.
 pub const STATS_MAGIC_V1: u32 = 0x5354_4131; // "STA1"
+/// Size of encoded statistics, bytes.
 pub const STATS_LEN: usize = 32;
 /// Statistics plus the time of the last flash save, carried across deep sleep.
 pub const STATS_CARRY_LEN: usize = STATS_LEN + 4 + 2;
 /// Statistics are written to flash at most this often.
 pub const STATS_SAVE_INTERVAL_S: u32 = 3600;
 
+/// Longest SSID, bytes (802.11 limit).
 pub const SSID_MAX: usize = 32;
+/// Longest Wi-Fi password, bytes (WPA2 limit).
 pub const PASS_MAX: usize = 64;
 
 /// 0 = automatic (USB bench stays awake, battery duty-cycles),
 /// 1 = force always-awake bench mode, 2 = force duty-cycle battery mode.
 pub const POWER_AUTO: u8 = 0;
+/// Force bench mode: always awake, HTTP all the time.
 pub const POWER_USB: u8 = 1;
+/// Force battery mode: measure, publish and deep sleep.
 pub const POWER_BATTERY: u8 = 2;
 
+/// Station configuration, stored in flash and edited over HTTP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
+    /// Seconds between measurements in normal mode.
     pub interval_s: u16,
+    /// Join the Wi-Fi on every N-th wake (battery mode).
     pub publish_every: u8,
+    /// One of `POWER_AUTO`, [`POWER_USB`], [`POWER_BATTERY`].
     pub power_override: u8,
+    /// Local time offset from UTC, minutes, for the screen.
     pub tz_offset_min: i16,
+    /// Station altitude, metres. Stored, not used yet.
     pub altitude_m: i16,
+    /// Rated cell capacity for the autonomy estimate, mAh.
     pub capacity_mah: u16,
+    /// Declared deep-sleep current of the board, uA.
     pub sleep_current_ua: u32,
+    /// Declared current while awake, radio included, mA.
     pub awake_current_ma: u8,
+    /// Seconds to keep the display on. Stored, not used yet.
     pub display_secs: u8,
+    /// Length of `ssid` in bytes.
     pub ssid_len: u8,
+    /// Length of `pass` in bytes.
     pub pass_len: u8,
+    /// Wi-Fi network name, UTF-8, `ssid_len` bytes used.
     pub ssid: [u8; SSID_MAX],
+    /// Wi-Fi password, UTF-8, `pass_len` bytes used.
     pub pass: [u8; PASS_MAX],
+    /// Rain threshold in tenths of a hPa.
     pub rain_drop_x10: u16,
+    /// Mold threshold, percent relative humidity.
     pub mold_rh: u8,
+    /// Low-battery threshold for the station-health alert, percent.
     pub low_batt_pct: u8,
+    /// Cold threshold in tenths of a degree Celsius.
     pub cold_c_x10: i16,
 }
 
@@ -84,18 +110,22 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The SSID as text (empty if the stored bytes are not UTF-8).
     pub fn ssid_str(&self) -> &str {
         core::str::from_utf8(&self.ssid[..(self.ssid_len as usize).min(SSID_MAX)]).unwrap_or("")
     }
 
+    /// The password as text (empty if the stored bytes are not UTF-8).
     pub fn password_str(&self) -> &str {
         core::str::from_utf8(&self.pass[..(self.pass_len as usize).min(PASS_MAX)]).unwrap_or("")
     }
 
+    /// Whether a network is configured.
     pub fn has_wifi(&self) -> bool {
         self.ssid_len > 0
     }
 
+    /// Store `ssid`; `false` (and no change) if it is longer than [`SSID_MAX`].
     pub fn set_ssid(&mut self, ssid: &str) -> bool {
         let bytes = ssid.as_bytes();
         if bytes.len() > SSID_MAX {
@@ -107,6 +137,7 @@ impl Config {
         true
     }
 
+    /// Store `password`; `false` (and no change) if it is longer than [`PASS_MAX`].
     pub fn set_password(&mut self, password: &str) -> bool {
         let bytes = password.as_bytes();
         if bytes.len() > PASS_MAX {
@@ -139,6 +170,7 @@ impl Config {
         self.cold_c_x10 = self.cold_c_x10.clamp(-400, 150);
     }
 
+    /// Alert thresholds with the configured values; windows and releases are fixed.
     pub fn thresholds(&self) -> Thresholds {
         Thresholds {
             rain_drop_hpa: self.rain_drop_x10 as f32 / 10.0,
@@ -158,6 +190,7 @@ impl Config {
         }
     }
 
+    /// Encode for flash, with magic, version and CRC.
     pub fn encode(&self) -> [u8; CONFIG_LEN] {
         let mut out = [0u8; CONFIG_LEN];
         out[0..4].copy_from_slice(&CONFIG_MAGIC.to_le_bytes());
@@ -185,6 +218,7 @@ impl Config {
         out
     }
 
+    /// Decode a flash image in either layout; `None` if it is not valid.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         if bytes.len() < 130 {
             return None;
@@ -232,11 +266,17 @@ impl Config {
 /// changes what a measurement means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
+    /// Boots so far; on battery, one per wake.
     pub boot_count: u32,
+    /// Moving average of the wake length, ms (weight 1/8 per wake).
     pub awake_ms_ema: u32,
+    /// Whole seconds awake across all battery wakes.
     pub total_awake_s: u32,
+    /// Unix time of the last SNTP synchronization, or 0.
     pub last_sync_ts: u32,
+    /// Reserved; not incremented yet.
     pub publish_count: u32,
+    /// Consecutive failed Wi-Fi joins.
     pub wifi_fail_streak: u8,
     /// Milliseconds of awake time not yet counted in `total_awake_s`, so
     /// wakes shorter than a second still add up.
@@ -244,6 +284,7 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// Encode for flash ([`STATS_MAGIC`] layout, with CRC).
     pub fn encode(&self) -> [u8; STATS_LEN] {
         let mut out = [0u8; STATS_LEN];
         out[0..4].copy_from_slice(&STATS_MAGIC.to_le_bytes());
@@ -259,6 +300,7 @@ impl Stats {
         out
     }
 
+    /// Decode a flash image in either layout; `None` if it is not valid.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         if bytes.len() < 28 {
             return None;
@@ -325,6 +367,7 @@ impl Stats {
         out
     }
 
+    /// Inverse of [`Stats::encode_carry`]: the statistics and the time of the last flash save.
     pub fn decode_carry(bytes: &[u8]) -> Option<(Self, u32)> {
         if bytes.len() < STATS_CARRY_LEN {
             return None;

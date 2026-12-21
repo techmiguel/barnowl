@@ -8,14 +8,17 @@
 /// A battery voltage measurement, in millivolts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct BatteryReading {
+    /// Battery voltage in mV; 0 when unknown.
     pub mv: u16,
 }
 
 impl BatteryReading {
+    /// A reading of `mv` millivolts.
     pub const fn new(mv: u16) -> Self {
         Self { mv }
     }
 
+    /// No reading.
     pub const fn unknown() -> Self {
         Self { mv: 0 }
     }
@@ -83,16 +86,21 @@ pub fn battery_mv_from_adc(pin_mv: u16) -> u16 {
 /// and how often it opens the radio; it never changes what a reading means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerMode {
+    /// Configured interval, publish on every `publish_every`-th wake.
     Normal = 0,
+    /// Twice the interval, publish half as often.
     Eco = 1,
+    /// Four times the interval, publish a quarter as often.
     Survival = 2,
 }
 
 impl PowerMode {
+    /// Two-bit value stored in the sample flags.
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
 
+    /// Spanish label for the screen and the serial log.
     pub const fn label_es(self) -> &'static str {
         match self {
             Self::Normal => "normal",
@@ -101,6 +109,7 @@ impl PowerMode {
         }
     }
 
+    /// Identifier served by the API.
     pub const fn api(self) -> &'static str {
         match self {
             Self::Normal => "normal",
@@ -109,6 +118,7 @@ impl PowerMode {
         }
     }
 
+    /// Inverse of [`PowerMode::as_u8`]; unknown values are normal mode.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             1 => Self::Eco,
@@ -128,7 +138,9 @@ pub fn power_mode(percent: Option<u8>) -> PowerMode {
     }
 }
 
+/// Charge at or below which eco mode starts, percent.
 pub const ECO_ENTER_PCT: u8 = 25;
+/// Charge at or below which survival mode starts, percent.
 pub const SURVIVAL_ENTER_PCT: u8 = 12;
 /// A station in eco mode returns to normal only at this charge or above.
 pub const ECO_LEAVE_PCT: u8 = 30;
@@ -190,6 +202,7 @@ pub fn average_current_ma(interval_s: u32, awake_ms: u32, i_awake_ma: f32, i_sle
     fraction * i_awake_ma + (1.0 - fraction) * i_sleep_ma
 }
 
+/// Charge drawn per day at `average_ma`, in mAh.
 pub fn daily_charge_mah(average_ma: f32) -> f32 {
     average_ma * 24.0
 }

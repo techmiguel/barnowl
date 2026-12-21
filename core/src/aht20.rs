@@ -7,18 +7,28 @@
 //!
 //! Declared error (AHT20 datasheet): +/-0.3 C and +/-2 %RH.
 
+/// Fixed 7-bit I2C address of the AHT20.
 pub const ADDRESS: u8 = 0x38;
+/// Status register read command.
 pub const CMD_STATUS: u8 = 0x71;
+/// Soft reset command.
 pub const CMD_SOFT_RESET: u8 = 0xBA;
+/// Initialization (calibration load) command with its parameters.
 pub const CMD_INIT: [u8; 3] = [0xBE, 0x08, 0x00];
+/// Measurement trigger command with its parameters.
 pub const CMD_TRIGGER: [u8; 3] = [0xAC, 0x33, 0x00];
 
+/// Status bit: a measurement is in progress.
 pub const STATUS_BUSY: u8 = 0x80;
+/// Status bit: the calibration coefficients are loaded.
 pub const STATUS_CALIBRATED: u8 = 0x08;
 
+/// One decoded AHT20 measurement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reading {
+    /// Temperature in degrees Celsius.
     pub temp_c: f32,
+    /// Relative humidity in percent.
     pub rh_pct: f32,
 }
 

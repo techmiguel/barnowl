@@ -1,0 +1,44 @@
+name: Bug report
+description: The station did something it should not, or did not do something it should.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+      description: '"version" in /api/v1/now, or the first line of the serial log.'
+      placeholder: 0.3.1
+    validations:
+      required: true
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - Ideaspark ESP32 devkit (rev 1.0)
+        - barnowl-lp (ESP32-WROOM-32E, rev 3)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Bench (USB, no cell)
+        - Battery (deep sleep)
+        - Provisioning access point
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Serial log and /api/v1/now
+      description: 115200 baud. Remove your Wi-Fi name if you prefer.
+      render: text

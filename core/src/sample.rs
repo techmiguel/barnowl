@@ -8,14 +8,23 @@
 pub const RECORD_SIZE: usize = 20;
 
 // Flag bits. These are part of the persisted format: never renumber them.
+/// Temperature, humidity and pressure were all read.
 pub const FLAG_SENSOR_OK: u16 = 1 << 0;
+/// A cell was detected on the divider.
 pub const FLAG_BATTERY_PRESENT: u16 = 1 << 1;
+/// The clock had been set by SNTP or by the setup form.
 pub const FLAG_TIME_SYNCED: u16 = 1 << 2;
+/// No cell: powered from USB.
 pub const FLAG_USB_POWERED: u16 = 1 << 3;
+/// Position of the two power-mode bits.
 pub const FLAG_MODE_SHIFT: u16 = 4;
+/// Power-mode bits ([`crate::battery::PowerMode::as_u8`]).
 pub const FLAG_MODE_MASK: u16 = 0b11 << FLAG_MODE_SHIFT;
+/// Position of the four alert bits.
 pub const FLAG_ALERT_SHIFT: u16 = 8;
+/// Alert bits, one per [`crate::alerts`] id.
 pub const FLAG_ALERT_MASK: u16 = 0b1111 << FLAG_ALERT_SHIFT;
+/// The sample was served on the network. Reserved; not set yet.
 pub const FLAG_PUBLISHED: u16 = 1 << 12;
 
 /// A single station measurement.
@@ -44,6 +53,7 @@ pub struct Sample {
 }
 
 impl Sample {
+    /// An all-zero sample (no time, no reading).
     pub const ZERO: Self = Self {
         ts: 0,
         temp_c_x100: 0,
@@ -53,6 +63,7 @@ impl Sample {
         flags: 0,
     };
 
+    /// A sample from its fixed-point fields.
     pub const fn new(
         ts: u32,
         temp_c_x100: i16,
@@ -71,45 +82,55 @@ impl Sample {
         }
     }
 
+    /// Whether the reading was complete ([`FLAG_SENSOR_OK`]).
     pub const fn sensor_ok(&self) -> bool {
         self.flags & FLAG_SENSOR_OK != 0
     }
 
+    /// Whether a cell was present ([`FLAG_BATTERY_PRESENT`]).
     pub const fn battery_present(&self) -> bool {
         self.flags & FLAG_BATTERY_PRESENT != 0
     }
 
+    /// Whether the clock was synchronized ([`FLAG_TIME_SYNCED`]).
     pub const fn time_synced(&self) -> bool {
         self.flags & FLAG_TIME_SYNCED != 0
     }
 
+    /// Whether the station ran from USB ([`FLAG_USB_POWERED`]).
     pub const fn usb_powered(&self) -> bool {
         self.flags & FLAG_USB_POWERED != 0
     }
 
+    /// Stored power mode ([`crate::battery::PowerMode::from_u8`]).
     pub const fn mode(&self) -> u8 {
         ((self.flags & FLAG_MODE_MASK) >> FLAG_MODE_SHIFT) as u8
     }
 
+    /// Alert bits that were active after this sample.
     pub const fn alerts(&self) -> u8 {
         ((self.flags & FLAG_ALERT_MASK) >> FLAG_ALERT_SHIFT) as u8
     }
 
+    /// Whether [`FLAG_PUBLISHED`] is set.
     pub const fn published(&self) -> bool {
         self.flags & FLAG_PUBLISHED != 0
     }
 
+    /// The same sample with its alert bits replaced.
     pub const fn with_alerts(mut self, alerts: u8) -> Self {
         self.flags =
             (self.flags & !FLAG_ALERT_MASK) | (((alerts & 0x0F) as u16) << FLAG_ALERT_SHIFT);
         self
     }
 
+    /// The same sample with its power mode replaced.
     pub const fn with_mode(mut self, mode: u8) -> Self {
         self.flags = (self.flags & !FLAG_MODE_MASK) | (((mode & 0x03) as u16) << FLAG_MODE_SHIFT);
         self
     }
 
+    /// The same sample with [`FLAG_PUBLISHED`] set or cleared.
     pub const fn with_published(mut self, published: bool) -> Self {
         if published {
             self.flags |= FLAG_PUBLISHED;
@@ -119,6 +140,7 @@ impl Sample {
         self
     }
 
+    /// The same sample with `flag` set or cleared.
     pub const fn with_flag(mut self, flag: u16, set: bool) -> Self {
         if set {
             self.flags |= flag;
@@ -128,18 +150,22 @@ impl Sample {
         self
     }
 
+    /// Temperature in degrees Celsius.
     pub fn temp_c(&self) -> f32 {
         self.temp_c_x100 as f32 / 100.0
     }
 
+    /// Relative humidity in percent.
     pub fn rh_pct(&self) -> f32 {
         self.rh_x100 as f32 / 100.0
     }
 
+    /// Absolute pressure in hPa.
     pub fn press_hpa(&self) -> f32 {
         self.press_hpa_x100 as f32 / 100.0
     }
 
+    /// Battery voltage in mV, or `None` without a cell.
     pub fn battery_mv(&self) -> Option<u16> {
         if self.battery_present() && self.battery_mv > 0 {
             Some(self.battery_mv)

@@ -1,426 +1,356 @@
 # barnowl
 
-A battery-powered environmental station that warns before it matters.
+**A battery-powered environmental station that warns before it matters.**
+
+[![CI](https://github.com/techmiguel/barnowl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/techmiguel/barnowl/actions/workflows/ci.yml)
+[![hw-verify](https://github.com/techmiguel/barnowl/actions/workflows/hw-verify.yml/badge.svg?branch=main)](https://github.com/techmiguel/barnowl/actions/workflows/hw-verify.yml)
+[![Release](https://img.shields.io/github/v/release/techmiguel/barnowl)](https://github.com/techmiguel/barnowl/releases/latest)
+[![no_std](https://img.shields.io/badge/rust-no__std%20bare--metal-orange)](core/src/lib.rs)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 Bare-metal Rust (`no_std`, no operating system) firmware for a classic ESP32
-with an integrated 0.96" SSD1306 OLED. It measures temperature, humidity and
-pressure, decides four alerts on the chip, shows them on the display, publishes
-them on the local network, and keeps measuring when the network is gone. No
-cloud, no phone, no external forecast.
+with a 0.96" OLED. It measures temperature, humidity and pressure, decides
+four alerts on the chip (rain likely, mold risk, extreme cold, check the
+station), shows them on the display, serves them on the local network, and
+keeps measuring when the network is gone. No cloud, no phone, no external
+forecast.
 
-This repository contains the firmware, the pinout, the partition table and the
-host tests for the pure decision logic.
+<!-- BO-D1: photo of the station on the shelf, and of the OLED showing an alert banner. -->
+
+| | |
+|---|---|
+| **Firmware** | [v0.3.1](https://github.com/techmiguel/barnowl/releases/latest): merged image, ELF and SHA-256 sums, built by CI from the tag |
+| **Decision logic** | `barnowl-core`: `no_std`, no dependencies, no `unsafe`; 80 unit tests, 18 property tests and a replayed day on the host, on every push |
+| **Tested on the board** | Boot, OLED, provisioning AP and DHCP, API, persisted configuration, deep sleep, flash journal (devkit, without sensor or cell) |
+| **Not yet tested on the board** | Real AHT20/BMP280, the cell and its divider, SNTP, autonomy, and the fixes after v0.3.1: bench test in progress ([protocol](docs/tests/sensor-battery-protocol.md)) |
+| **Low-power board** | [barnowl-lp](hardware/README.md): KiCad 10 design, kicad-verify fab gate PASS, ~15–17 µA asleep **estimated**. Not fabricated |
+
+Contents: [quick start](#1-quick-start) · [how it works](#2-how-it-works) ·
+[hardware](#3-hardware) · [alerts](#4-alerts-and-rules) ·
+[energy](#5-energy-and-autonomy) · [bench results](#6-bench-results) ·
+[API](#7-local-api) · [build](#8-build-and-flash-from-source) ·
+[tests](#9-tests) · [layout](#10-layout) · [limits](#11-honest-limits)
 
 ---
 
-## 1. Hardware
+## 1. Quick start
+
+You need the board (section 3), a USB cable and
+[espflash 3.3](https://github.com/esp-rs/espflash/releases/tag/v3.3.0)
+(not 4.x: its bootloader needs ESP32 rev 3).
+
+```sh
+# from the latest release: barnowl-vX.Y.Z.bin and SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+espflash write-bin --chip esp32 --port /dev/ttyUSB0 0x0 barnowl-v0.3.1.bin
+espflash monitor --chip esp32 --port /dev/ttyUSB0
+```
+
+(`COM4` or similar on Windows.) The image holds bootloader, partition table
+and application and goes at `0x0`; it stops before the `storage` partition,
+so the journal and the configuration survive an update.
+
+1. With no network configured the station opens the access point
+   **`barnowl-setup`**. Join it and open `http://192.168.4.1/`.
+2. Enter the network name, password and time zone; the form also sends your
+   browser's clock. The station restarts and joins your network.
+3. Its address appears in the serial log and on the OLED header. Open it in a
+   browser for the dashboard, or `curl http://<ip>/api/v1/now`.
+
+On USB without a cell the station stays awake (bench mode). With a cell on
+the divider it measures, publishes every third wake and deep-sleeps.
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+    A[RTC wake] --> B[load journal:<br/>config, stats,<br/>last 288 samples]
+    B --> C[measure:<br/>AHT20 + BMP280,<br/>cell voltage]
+    C --> D[decide:<br/>4 alerts, trends,<br/>power mode]
+    D --> E[append to the<br/>flash journal]
+    E --> F{publish<br/>wake?}
+    F -- yes --> G[Wi-Fi, SNTP,<br/>HTTP for 8 s]
+    F -- no --> H[OLED off,<br/>deep sleep]
+    G --> H
+    H --> A
+```
+
+Every wake is a fresh boot. The flash journal (20-byte records with a CRC,
+about ten days) is the station's memory: the history, the alert onsets and
+the power mode are rebuilt from it each time. Flash is written only before
+the radio starts, because on this dual-core ESP32 a flash write with Wi-Fi
+active is lost silently.
+
+All decisions live in `core/`, a `no_std` crate with no dependencies that
+runs on the host; the firmware in `src/` moves bytes between it and the
+hardware. The reasoning behind each choice (esp-hal 0.23, the record format,
+how an alert onset is defined, hysteresis, HTTP without a cloud) is in
+**[docs/design.md](docs/design.md)**.
+
+To watch the rules work without a board, replay a synthetic day (a cold
+front, a humid night, a cold dawn, a sensor that drops out) through the same
+code:
+
+```sh
+cargo +stable run -p barnowl-core --example replay --target x86_64-unknown-linux-gnu
+```
+
+---
+
+## 3. Hardware
 
 | Part | Model / note |
 |---|---|
-| Board | ESP32-D0WD rev1.0 (classic), 4 MiB flash, USB-CH340, integrated 0.96" OLED |
-| Display | SSD1306 128x64, I2C, address `0x3C` |
-| Sensor | AHT20 + BMP280 4-pin breakout (VDD, GND, SDA, SCL) |
-| AHT20 | `0x38`, temperature ±0.3 °C, relative humidity ±2 %RH |
-| BMP280 | `0x76` (SDO to GND) or `0x77` (SDO to VDD), pressure ±1 hPa |
-| DHT11 (optional) | Humidity backup on GPIO4, 3.3 V logic, ±5 %RH / ±2 °C; used when the AHT20 humidity is missing or saturated |
-| Power | 3.7 V Li-ion/LiPo cell + TP4056 charger; the on-board Ideaspark battery connector varies by revision — newer manuals include USB charging, older boards need an external charger and regulator (see [PINOUT.md](PINOUT.md#ideaspark-on-board-battery-connector-revision-dependent)) |
-| Button | Optional on GPIO33 (not used by firmware 0.3) |
-| Serial | UART0, 115200 baud, GPIO1 TX / GPIO3 RX |
+| Board | Ideaspark ESP32-D0WD **rev 1.0** (classic), 4 MiB flash, USB-CH340, integrated 0.96" OLED |
+| Display | SSD1306 128x64, I2C `0x3C` |
+| Sensor | AHT20 + BMP280 4-pin breakout: AHT20 `0x38` (±0.3 °C, ±2 %RH), BMP280 `0x76`/`0x77` (±1 hPa) |
+| DHT11 (optional) | Humidity backup on GPIO4 (±5 %RH, ±2 °C), used when the AHT20 humidity is missing or saturated |
+| Power | 3.7 V Li-ion/LiPo cell with protection + TP4056 charger; divider 100 kΩ/100 kΩ + 100 nF to GPIO34. The on-board battery connector varies by board revision (see [PINOUT.md](PINOUT.md#ideaspark-on-board-battery-connector-revision-dependent)) |
+| Button | GPIO33, reserved (not used by the firmware yet) |
+| Serial | UART0, 115200 baud |
 
-The board is an **ESP32 rev1.0**, not a rev3.0. That matters: `esp-hal` 1.x
-dropped support for revisions below v3.0. This firmware therefore uses
-**esp-hal 0.23.1**, the last line that runs on this silicon. The bootloader
-shipped by `espflash` 4.x also requires rev3.0; flash with **espflash 3.3** (or
-supply a bootloader built for rev1). See section 3.
+Full wiring: **[PINOUT.md](PINOUT.md)**.
 
-**ESP32 rev 3 (barnowl-lp board, ESP32-WROOM-32E).** The same build and the
-same espflash 3.3 image also target rev 3 silicon: esp-hal 0.23 and its
-bootloader support every revision, so one image serves both boards. On rev 3
-alone, espflash 4.x and esp-hal 1.x become possible; that migration is not done,
-because it would drop the rev 1 devkit. The barnowl-lp board adds one pin:
-GPIO25, driven low at boot, powers the OLED, the I2C pull-ups and the DHT11
-(see [hardware/DESIGN.md](hardware/DESIGN.md)). On the devkit GPIO25 is
-unconnected, so the devkit with its perfboard and battery, the setup the
-station is built on, behaves as before. The barnowl-lp board is a
-demonstration design and has not been built, so this is not tested on rev 3
-hardware.
+**Why esp-hal 0.23.** esp-hal 1.x and the espflash 4.x bootloader require
+ESP32 rev 3.0; this devkit is rev 1.0. The firmware uses esp-hal 0.23.1, the
+last line that runs on it, and the release image is built with espflash 3.3.
+The same image runs on rev 3 silicon.
 
-Full pinout: **[PINOUT.md](PINOUT.md)**.
+**barnowl-lp.** A low-power board for the station (ESP32-WROOM-32E rev 3,
+USB-C with LiPo charging, 2 µA regulator, sensors on a slotted corner away
+from the module's heat, peripheral rail switched off in deep sleep by
+GPIO25). The firmware drives GPIO25 at boot; on the devkit the pin is
+unconnected, so nothing changes there. It is a demonstration design, not
+fabricated and not tested: see [hardware/README.md](hardware/README.md).
 
 ---
 
-## 2. What it does
+## 4. Alerts and rules
 
-- Wakes on a timer, measures, and goes back to sleep. The interval is
-  configurable (300 s by default) and the cost of each wake is declared.
-- Shows the three values, their trend (rising/falling/stable), the battery state
-  with estimated days left, and a pressure sparkline for the last few hours.
-- Optional DHT11 humidity backup on GPIO4: if the AHT20 humidity is absent or
-  saturated, the DHT11 supplies humidity (and temperature when the AHT20 is
-  missing). A healthy AHT20 remains the primary sensor.
-- Once associated, the OLED header shows the station's IPv4 address in place of
-  the identity block (in AP mode it shows `AP 192.168.4.1`), so the station can
-  be found on the LAN without a serial console.
-- When something is happening, the bottom strip of the display becomes an
-  inverted banner with the alert **before** any number.
-- Four alerts, each with an explicit, auditable condition:
-  1. **Rain likely**: pressure falls ≥1.5 hPa over a moving 3 h window.
-  2. **Mold risk**: mean humidity ≥70 % for 6 h.
-  3. **Extreme cold**: temperature ≤3.0 °C; released above 5.0 °C.
-  4. **Check the station**: sensor not responding, or battery ≤15 %.
-- Publishes on the local network over HTTP: `/api/v1/now`,
-  `/api/v1/history`, `/api/v1/config`, `/` (dashboard) and `/setup`
-  (provisioning).
-- Writes every measurement to a CRC-protected flash journal; on boot it
-  recovers history, configuration and wall-clock state.
-- If the network disappears it keeps measuring. When it returns, backlog older
-  than two intervals is served with `"stale": true`.
-- If the battery gets low it enters `eco` mode (≤25 %) or `survival` mode
-  (≤12 %): fewer measurements, fewer publications, announced on screen and in
-  the API.
+Each alert has a written condition, served verbatim by the API, a banner for
+the OLED and an onset time.
+
+| Alert | Fires when | Clears when |
+|---|---|---|
+| **Rain likely** (`rain`) | pressure falls ≥ 1.5 hPa over a moving 3 h window | the drop is < 0.8 hPa |
+| **Mold risk** (`mold`) | mean humidity ≥ 70 % over 6 h | the mean is < 65 % |
+| **Extreme cold** (`cold`) | temperature ≤ 3.0 °C | temperature > 5.0 °C |
+| **Check the station** (`self`) | sensor not responding, or battery ≤ 15 % | sensor back and battery > 15 % |
+
+- **Coverage.** A window needs samples spanning 70 % of it before it may have
+  an opinion, so a reboot cannot invent rain from two samples.
+- **Onset.** `since` is where the evidence starts: the start of the window for
+  rain and mold, the first matching sample for cold and station health.
+- **Banner priority.** Station health > cold > rain > mold. The banner goes
+  in the bottom strip, inverted, before any number.
+- **Trends.** Latest reading against one hour ago (three hours for pressure),
+  deadbands ±0.3 °C, ±2 %RH, ±0.3 hPa. A failed reading is never a reference.
+- **Pressure** is absolute station pressure, shown in whole hPa: the declared
+  error (±1 hPa) does not justify tenths. The API gives hundredths.
+- **Time.** SNTP (`pool.ntp.org`) when there is a network. Without it the last
+  known time is restored and the screen marks it `~`; the devkit has no
+  32 kHz crystal and its RC clock drifts.
+
+**Power modes.**
+
+| Mode | When | What changes |
+|---|---|---|
+| normal | battery > 25 % | configured interval (300 s), publish every 3rd wake |
+| eco | battery ≤ 25 %, until it is back to 30 % | interval ×2, publish half as often, `ECO` on screen |
+| survival | battery ≤ 12 %, until it is back to 17 % | interval ×4, publish a quarter as often, `SOS` on screen |
+| bench | USB without a cell, or no Wi-Fi configured | never sleeps, HTTP all the time, measures every 5 s, one history entry per interval |
+| provisioning | no credentials | open AP `barnowl-setup`, DHCP and setup form |
 
 ---
 
-## 3. Build and flash
+## 5. Energy and autonomy
 
-### Toolchain
+The station estimates its own autonomy from a declared duty-cycle model:
+
+```
+awake_fraction = awake_ms / (interval_s * 1000)
+I_avg = awake_fraction * I_awake + (1 - awake_fraction) * I_sleep
+days  = capacity_mAh * battery_% / 100 / I_avg / 24
+```
+
+`awake_ms` is the firmware's own moving average of whole wakes, HTTP window
+included. The currents are configuration values (`awake_ma`, `sleep_ua`), so
+the estimate is only as good as what is declared; the API exposes them.
+
+| | Devkit (Ideaspark) | barnowl-lp |
+|---|---|---|
+| Sleep current | ~20 mA **estimated** (AMS1117 + CH340 always on); measured: _not yet measured (BO-T2)_ | ~15–17 µA **estimated** from datasheets ([DESIGN.md](hardware/DESIGN.md)); not fabricated |
+| Awake current (radio on) | 90 mA **declared** default; measured: _not yet measured (BO-T2)_ | not built |
+| Publishing wake | _not yet measured (BO-T2)_ | not built |
+| Quiet wake (no radio) | _not yet measured (BO-T2)_ | not built |
+| Mean wake, from `power.total_awake_s` | _not yet measured (BO-T2)_ | not built |
+| Autonomy, 2000 mAh, 300 s | ~4 days **modelled**; measured over 72 h: _not yet measured (BO-T2)_ | ~3 months **estimated** ([DESIGN.md](hardware/DESIGN.md)); not built |
+
+With the devkit the sleep current alone empties a 2000 mAh cell in about four
+days: **three weeks cannot be promised on that board**, and the firmware says
+so instead of pretending. The barnowl-lp board is the answer on paper; its
+figures stay estimates until it is built and measured.
+
+The procedure for the measurements, a logger that survives the station's sleep
+and network cuts, and a script that compares the measured drain with the
+model are in [docs/autonomy-test.md](docs/autonomy-test.md) and `tools/`.
+
+---
+
+## 6. Bench results
+
+<!-- BO-T1 / BO-T2: replace each "pending" with the value and link the report in docs/tests/. -->
+
+| Check | Result |
+|---|---|
+| Temperature against a reference thermohygrometer, 1 h | _pending (BO-T1)_ |
+| Humidity against the reference, 1 h | _pending (BO-T1)_ |
+| Pressure against the nearest weather station, corrected to altitude | _pending (BO-T1)_ |
+| Cold alert raised and released (≤ 3 °C, > 5 °C) | _pending (BO-T1)_ |
+| Mold alert raised and released | _pending (BO-T1)_ |
+| Station-health alert with the sensor unplugged | _pending (BO-T1)_ |
+| Keeps measuring through a Wi-Fi outage; backlog served as `stale` | _pending (BO-T1)_ |
+| Deep-sleep current, publishing wake, quiet wake | _pending (BO-T2)_ |
+| 72 h on the cell: measured drain against the model | _pending (BO-T2)_ |
+
+The protocol, with what the code says should happen at each step, is
+[docs/tests/sensor-battery-protocol.md](docs/tests/sensor-battery-protocol.md);
+reports go next to it, from the
+[template](docs/tests/YYYY-MM-DD-sensor-bateria.md).
+
+---
+
+## 7. Local API
+
+HTTP/1.1 on the home network, unauthenticated (see
+[SECURITY.md](SECURITY.md)). In battery mode it answers only during the 8 s
+publish window.
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/` | Dashboard, refreshed every 30 s |
+| GET | `/api/v1/now` | Current state: readings, battery, trends, alerts with onsets, power and network |
+| GET | `/api/v1/history?hours=6` | Samples of the last 1–24 h, each flagged `stale` when old |
+| GET, POST | `/api/v1/config` | Effective configuration; form to change it (the station restarts) |
+| GET, POST | `/setup` | Provisioning form |
+| GET | `/healthz` | `ok` |
+
+```bash
+curl http://192.168.1.50/api/v1/now
+```
+
+Every field, the error codes and the configuration ranges are in
+**[docs/api.md](docs/api.md)**. Messages are Spanish because the station
+lives in a Spanish-speaking home; identifiers are English.
+
+---
+
+## 8. Build and flash from source
 
 ```powershell
 # once
 rustup toolchain install stable
 espup install --targets esp32
-```
 
-The project pins `rust-toolchain.toml` to `esp`. On Windows without Visual
-Studio, host build scripts need a linker plus the MSVC CRT and Windows SDK;
-this checkout was developed with `lld-link` and libraries fetched by `xwin`.
-That setup is machine-local and is not committed. On a machine with Visual
-Studio Build Tools, the normal MSVC linker is enough.
-
-```powershell
 cargo build --release
-```
-
-The binary lands at
-`target/xtensa-esp32-none-elf/release/barnowl`.
-
-### Flash (important: espflash 3.3)
-
-```powershell
-espflash flash --chip esp32 --port COM4 --baud 460800 `
-  -T partitions.csv `
+espflash flash --chip esp32 --port COM4 --baud 460800 -T partitions.csv `
   target/xtensa-esp32-none-elf/release/barnowl
+espflash monitor --chip esp32 --port COM4 --baud 115200
 ```
 
-`partitions.csv` reserves the last 64 KiB for the journal and the state store:
+`rust-toolchain.toml` pins the `esp` toolchain. On Windows without Visual
+Studio, host build scripts need a linker plus the MSVC CRT and Windows SDK
+(this checkout was developed with `lld-link` and libraries fetched by `xwin`;
+that setup is machine-local). With Visual Studio Build Tools the normal MSVC
+linker is enough.
+
+`partitions.csv` keeps the last 64 KiB for the station:
 
 ```
 factory  0x010000  0x3E0000   (3.8 MiB application)
 storage  0x3F0000  0x010000   (A/B state + 14-sector journal)
 ```
 
-Do not use `espflash` 4.x with its default bootloader: it is built for ESP32
-rev3.0 and this board will not boot (`chip revision check failed`). Either use
-3.3 or provide a rev1-compatible bootloader.
+Use espflash 3.3. The 4.x bootloader is built for rev 3.0 and this board will
+not boot with it (`chip revision check failed`).
 
-Monitor:
-
-```powershell
-espflash monitor --chip esp32 --port COM4 --baud 115200
-```
-
----
-
-## 4. First boot and provisioning
-
-With no Wi-Fi credentials the station **stays awake** and raises an open access
-point:
-
-```
-SSID: barnowl-setup
-http://192.168.4.1/
-```
-
-The ESP32 runs its own DHCP server (leases in `192.168.4.50–200`). Open the
-form, enter SSID, password and time zone; the clock is set from the browser
-epoch and the station reboots to join the home network.
-
-If the credentials are wrong it returns to the provisioning AP after 20 s in
-bench mode, or after six publication attempts in battery mode.
-
-Once the station is on the network, its IP appears in the serial log and in the
-API. There is no mDNS in this version: check the log or the router.
-
----
-
-## 5. Local API
-
-All endpoints are HTTP/1.1, unauthenticated, intended for the home LAN.
-
-| Method | Path | Returns |
-|---|---|---|
-| GET | `/` | HTML dashboard, refreshed every 30 s |
-| GET | `/api/v1/now` | Current state as JSON |
-| GET | `/api/v1/history?hours=6` | Samples (1–24 h), with `stale` |
-| GET | `/api/v1/config` | Effective configuration, no password |
-| POST | `/api/v1/config` | Form `interval`, `publish`, `tz`, `capacity`, `sleep_ua`, `awake_ma`, `power`; reboots |
-| GET | `/setup` | Provisioning form |
-| POST | `/setup` | `ssid`, `pass`, `tz`, `epoch` |
-| GET | `/healthz` | `ok` |
-
-Example:
-
-```bash
-curl http://192.168.4.1/api/v1/now
-```
-
-```json
-{
-  "station": "barnowl",
-  "version": "0.3.1",
-  "now": 1797193538,
-  "time_synced": false,
-  "sensor": {
-    "ok": false,
-    "temp_c": null,
-    "rh_pct": null,
-    "pressure_hpa": null,
-    "error": { "temp_c": 0.3, "rh_pct": 2.0, "pressure_hpa": 1.0 }
-  },
-  "battery": { "present": false, "mv": null, "percent": null, "days_left": null, "usb": true },
-  "trends": { "temp": "stable", "rh": "stable", "pressure": "stable" },
-  "alerts": [
-    { "id": "rain", "name": "lluvia", "active": false, "since": 0, "condition": "presion cae >= 1.5 hPa en 3 h (ventana movil)" },
-    { "id": "mold", "name": "moho", "active": false, "since": 0, "condition": "humedad media >= 70 % durante 6 h" },
-    { "id": "cold", "name": "frio", "active": false, "since": 0, "condition": "temperatura <= 3.0 C; se retira a > 5.0 C" },
-    { "id": "self", "name": "estado", "active": true, "since": 1797193174, "condition": "sensor sin respuesta o bateria <= 15 %" }
-  ],
-  "power": { "mode": "normal", "interval_s": 300, "awake_ms": 64835, "autonomy_days": null },
-  "network": { "state": "ap", "ip": "192.168.4.1" }
-}
-```
-
-`history` returns an array of compact objects:
-
-```json
-{"ts":1797193523,"iso":"2026-12-13T20:25:23Z","temp_c":21.4,"rh_pct":48.2,
- "pressure_hpa":1013.2,"battery_mv":3980,"alerts":0,"stale":false}
-```
-
-`stale` is true when the sample is older than two intervals + 1 minute. It is
-the explicit way of saying "this was measured while the network was gone"
-instead of pretending it is fresh.
-
-The on-device and API message strings are Spanish because the station lives in
-a Spanish-speaking home; code, documentation and API identifiers are English.
-
----
-
-## 6. Rules and decisions
-
-- **Windows**: rain 3 h; mold 6 h; trends 1 h (pressure 3 h). A window needs at
-  least 70 % coverage before it is allowed to have an opinion, so a reboot
-  cannot invent an alert from two samples.
-- **Hysteresis**: rain clears below 0.8 hPa of drop; mold clears below 65 %
-  mean humidity; cold clears above 5 °C. The station-health alert clears when
-  the sensor returns and the battery is above 15 %.
-- **Banner priority**: station health > cold > rain > mold.
-- **Trends**: temperature ±0.3 °C, humidity ±2 %, pressure ±0.3 hPa.
-- **Pressure**: displayed as absolute station pressure in whole hPa. The
-  declared error (±1 hPa) does not justify tenths; the API exposes hundredths.
-- **Time**: the ESP32 RTC is set by SNTP (`pool.ntp.org`) when there is a
-  network. Without a network the last known time is restored and the screen
-  marks it with `~`; the API reports `time_synced: false`. This board has no
-  32 kHz crystal: RC-oscillator drift is real and declared.
-- **Data**: the journal stores 20 bytes per sample (CRC-16/CCITT). 14 sectors of
-  4 KiB give 2,856 records, about 10 days at 5 min. RAM keeps the newest 288
-  samples (24 h at 5 min) for the screen and API.
-- **State**: config + statistics in two alternating CRC-protected sectors. It is
-  written at most once per hour or on a configuration change, not on every
-  wake.
-- **Flash safety**: flash is written only **before** the radio is initialized.
-  On this dual-core ESP32, writing flash while Wi-Fi is active silently loses
-  writes. Configuration changes are staged in RTC slow memory, the station
-  reboots, and the next boot writes them to flash before Wi-Fi starts.
-
----
-
-## 7. Energy and autonomy
-
-Declared duty-cycle model (not yet measured with a cell):
-
-```
-awake_fraction = awake_ms / (interval_s * 1000)
-I_avg = awake_fraction * I_awake + (1 - awake_fraction) * I_sleep
-days = capacity_mAh * battery_% / 100 / I_avg / 24
-```
-
-Defaults in `Config`:
-
-- capacity: 2000 mAh
-- `awake_current_ma`: 90 mA (including the radio when publishing)
-- `sleep_current_ua`: **20,000 µA** (20 mA) for the devkit with AMS1117 + CH340
-- interval: 300 s
-
-As shipped, the devkit's 20 mA sleep current eats the cell in about 4 days:
-**three weeks cannot be promised with this board**. To approach the target, use
-a bare ESP32-WROOM module or a low-quiescent-current regulator (HT7333 ≈ 4 µA,
-or a DC/DC with enable), turn the OLED off during sleep (the firmware does), and
-set `sleep_current_ua` to ~50. With 50 µA and the same work the model gives tens
-of days; the final number must be measured with a multimeter and declared,
-ugly or not.
-
-The firmware measures how long every wake lasts, from `main` to deep sleep
-(HTTP window included), and the displayed autonomy uses a moving average of
-that time over all wakes, publishing and quiet. The average lives in RTC
-memory across deep sleep and reaches flash at most once per hour, before the
-radio starts. `/api/v1/now` exposes `awake_ms` for the current wake up to the
-end of its measurement. In bench mode (USB, no cell) `awake_ms` is time since
-boot, not a single wake, and it does not feed the average.
-
-Measured currents, wake lengths and autonomy: **not yet measured**. The
-procedure, a logger for `/api/v1/now` that survives the station's sleep and
-network cuts, and a script that compares the measured drain with this model are
-in [docs/autonomy-test.md](docs/autonomy-test.md) and `tools/`. Note that the
-API's `awake_ms` stops before the 8 s HTTP window of a publishing wake; the
-comparison script accounts for it.
-
----
-
-## 8. Modes
-
-| Mode | When | What changes |
-|---|---|---|
-| normal | battery > 25 % | configured interval |
-| eco | battery ≤ 25 % | interval ×2, publish every 2nd wake, banner `ECO` |
-| survival | battery ≤ 12 % | interval ×4, publish every 4th wake, banner `SOS` |
-| bench | USB without a cell, or no Wi-Fi configured | never sleeps; continuous HTTP; measures every 5 s, keeps one history entry per interval |
-| provisioning | no credentials | open AP `barnowl-setup`, DHCP and setup form |
-
-In battery mode the display is turned off before sleeping and reinitialized on
-wake. In bench mode it stays on.
-
-The journal is written **before** the radio is initialized. In battery mode that
-means one persisted sample per wake. In bench mode, with the radio on all the
-time, only the first measurement of each boot is persisted; the rest lives in
-RAM for the screen and API. This is deliberate: on this dual-core ESP32,
-writing flash with Wi-Fi active silently loses writes.
-
-Configuration changes are staged in RTC slow memory, the station resets, and the
-next boot writes them to flash before starting the radio. That is why
-`POST /api/v1/config` returns `restart: true`. In battery mode the API only
-answers during a publish window; a change posted then is staged and applied
-when that window closes.
+If the Wi-Fi credentials are wrong, the station returns to the provisioning
+access point after 20 s in bench mode, or after six failed publish wakes on
+battery. There is no mDNS: find the address in the serial log, on the OLED
+or in the router.
 
 ---
 
 ## 9. Tests
 
-Pure logic (host, no hardware):
-
-```powershell
-cargo +stable-x86_64-pc-windows-msvc test -p barnowl-core --target x86_64-pc-windows-msvc
-```
-
-67 tests cover: CRC and sample packing, history ring, windows and coverage,
-trends, Li-ion curve, autonomy, thresholds and hysteresis for all four alerts,
-BME280 compensation against the datasheet example, AHT20 (20-bit values + CRC),
-DHT11 checksum/decoding, date/time formatting, and configuration serialization.
-
-On hardware (ESP32 rev1 board, no sensor and no cell):
-
-- boot, I2C scan, OLED `0x3C`, display and page flush;
-- missing sensor ⇒ `self` alert and `--` values, no crash;
-- AP `barnowl-setup`, real DHCP (Windows obtained `192.168.4.50`);
-- `GET /`, `/api/v1/now`, `/api/v1/history?hours=1`, `/api/v1/config`,
-  `POST /api/v1/config` (interval change applied, rebooted and persisted);
-- timer deep sleep: `wake=Timer`, RTC time +60 s, history and `boot_count`
-  recovered from the journal;
-- journal append/read with CRC (14 sectors, A/B state).
-
-Still pending hardware: a real AHT20/BMP280, a cell and battery divider, SNTP
-against an Internet-connected network, and the three-week autonomy measurement.
-The procedure for the sensor, battery and alert test is in
-[docs/tests/sensor-battery-protocol.md](docs/tests/sensor-battery-protocol.md),
-with a report template next to it; `tools/api_snapshot.py` saves what the API
-serves for those reports.
-
-Bench tools (host, Python 3.8+, standard library only), against a fake station:
+| Suite | Where | What |
+|---|---|---|
+| Unit tests (80) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
+| Property tests (18) | `core/tests/properties.rs` | Formats roundtrip and reject any single flipped bit, decoders never panic on arbitrary bytes, the ring keeps order, rising pressure never means rain, and restoring alerts from the journal on every wake matches a station that never sleeps |
+| Replay | `core/examples/replay.rs` | 24 synthetic hours through the rules, printed as the alert timeline |
+| Bench tools (13) | `tools/test_tools.py` | Logger and autonomy comparison against a fake station |
+| Firmware build | CI | `cargo build --release` for `xtensa-esp32-none-elf`, image size in the summary |
+| Board design | CI (`hw-verify`) | kicad-verify fab gate on `hardware/` |
 
 ```bash
+cargo +stable test -p barnowl-core --target x86_64-unknown-linux-gnu
 python3 -m unittest discover -s tools -p "test_*.py"
 ```
+
+Checked on the devkit (without sensor or cell): boot, I2C scan,
+OLED; missing sensor raises the `self` alert without crashing; access point
+and DHCP (a Windows laptop got `192.168.4.50`); the dashboard and every API
+endpoint; a configuration change applied, rebooted and persisted; timer deep
+sleep with the clock advancing and the history recovered from the journal.
 
 ---
 
 ## 10. Layout
 
 ```
-core/                 pure logic, no hardware (67 tests)
-  aht20.rs            AHT20 decoding + CRC
-  bme280.rs           BME280/BMP280 compensation
-  dht11.rs            DHT11 checksum + integer/tenths decoding
-  alerts.rs           rules, hysteresis, priority
-  battery.rs          Li-ion curve, modes, autonomy
-  config.rs           CRC-protected config/state
-  history.rs          288-sample ring
-  sample.rs           20-byte record + CRC
-  fmt.rs              dates, times and numbers without alloc
-src/
-  main.rs             one wake: measure, decide, persist, show, publish, sleep
-  board.rs            pins and constants
-  display.rs          SSD1306 + 128x64 layout
-  dht11.rs            DHT11 single-wire driver on GPIO4
-  sensor.rs           AHT20 + BMP280 (BME280/DHT11 fallbacks)
-  storage.rs          flash journal and state
-  net.rs              Wi-Fi, SNTP, HTTP, DHCP, provisioning
-  pending.rs          RTC-staged config across a reset
-  timebase.rs         RTC + wall-clock handling
-tools/
-  api_snapshot.py     saves /api/v1/now, history and config for bench reports
-  barnowl_log.py      logs /api/v1/now to CSV for the autonomy test
-  barnowl_autonomy.py compares the logged drain with the duty-cycle model
-  test_tools.py       tests of the log and autonomy tools against a fake station
-docs/
-  autonomy-test.md    how to measure consumption and autonomy
-  tests/              sensor, battery and alert protocol and report template
-partitions.csv        factory 3.8 MiB + storage 64 KiB
-PINOUT.md             wiring
+core/                     barnowl-core: pure logic, no hardware
+  src/alerts.rs           rules, hysteresis, priority, onsets
+  src/history.rs          288-sample ring, windows and coverage
+  src/trend.rs            rising / falling / stable
+  src/battery.rs          Li-ion curve, power modes, autonomy model
+  src/sample.rs           20-byte record + CRC
+  src/config.rs           CRC-protected configuration and statistics
+  src/aht20.rs bme280.rs dht11.rs   sensor byte decoding
+  src/http.rs             request framing, form decoding, JSON escaping
+  src/fmt.rs              numbers and dates without alloc
+  tests/properties.rs     property tests
+  examples/replay.rs      a synthetic day through the rules
+src/                      firmware
+  main.rs                 one wake: measure, decide, persist, show, publish, sleep
+  sensor.rs dht11.rs      I2C and single-wire drivers
+  storage.rs              flash journal and state
+  net.rs                  Wi-Fi, SNTP, HTTP, DHCP, provisioning
+  display.rs              SSD1306 and the 128x64 layout
+  pending.rs timebase.rs  RTC slow memory across resets; wall clock
+tools/                    bench logger, autonomy comparison, API snapshots
+docs/                     design, API, autonomy test, bench protocol and reports
+hardware/barnowl-lp/      KiCad 10 low-power board (design only)
 ```
 
 ---
 
-## 11. One-minute demo
+## 11. Honest limits
 
-1. Put the station on a shelf, with the cell and no cable.
-2. The screen wakes, showing values, trends and days left.
-3. Cut the Wi-Fi in front of the visitor: the station keeps measuring and
-   showing.
-4. With pressure falling, the bottom strip shows `LLUVIA PROBABLE`; the alert
-   was born inside the chip.
-5. Leave it there. Weeks later it is still alive and the history can be queried.
-
----
-
-## 12. Honest limits
-
-- It is not a weather forecast: the rain alert comes from the physics of its own
-  pressure, with hours of margin, not from an external model.
-- It is not a laboratory instrument: it declares ±0.3 °C, ±2 %RH and ±1 hPa; the
-  battery ADC is approximate (±0.15 V) and the Li-ion curve is ±10 %.
-- Three weeks of autonomy is **not** achievable with the devkit and its
-  regulator; the firmware declares the cost and keeps the sleep-current
-  parameter configurable.
-- The provisioning AP is open and unauthenticated. It is a temporary
-  commissioning network, not something to leave running.
-- No OTA or remote update. Flash over USB.
-- The GPIO33 button is reserved; firmware 0.3 wakes only on the timer.
+- It is not a weather forecast: the rain alert comes from the physics of its
+  own pressure, with hours of margin, not from an external model.
+- It is not a laboratory instrument: it declares ±0.3 °C, ±2 %RH and ±1 hPa;
+  the battery ADC is approximate (±0.15 V) and the Li-ion curve ±10 %.
+- Three weeks of autonomy are **not** achievable on the devkit; the firmware
+  declares its cost and keeps the sleep current configurable.
+- When one quantity is missing, the API reports all three as `null` (one
+  validity flag per record).
+- The provisioning AP is open and the API is unauthenticated: it is a station
+  for a trusted home network ([SECURITY.md](SECURITY.md)).
+- No OTA: flash over USB.
 
 ---
 
 ## License
 
-MIT OR Apache-2.0. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
-
-
-
+MIT OR Apache-2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md).

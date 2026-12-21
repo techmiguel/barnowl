@@ -13,43 +13,75 @@
 //! These are the numbers the station shows and serves; it does not pretend to
 //! resolve tenths.
 
+/// I2C address with SDO to GND.
 pub const ADDRESS_PRIMARY: u8 = 0x76;
+/// I2C address with SDO to VDDIO.
 pub const ADDRESS_SECONDARY: u8 = 0x77;
+/// Chip id of a BME280 (temperature, pressure and humidity).
 pub const CHIP_ID_BME280: u8 = 0x60;
+/// Chip id of a BMP280 (temperature and pressure only).
 pub const CHIP_ID_BMP280: u8 = 0x58;
 
+/// First block of calibration registers (0x88..0xA1).
 pub const REG_CALIB_00: u8 = 0x88;
+/// Humidity calibration registers (0xE1..0xE7, BME280 only).
 pub const REG_CALIB_26: u8 = 0xE1;
+/// Chip id register.
 pub const REG_CHIP_ID: u8 = 0xD0;
+/// Soft reset register.
 pub const REG_RESET: u8 = 0xE0;
+/// Humidity oversampling register.
 pub const REG_CTRL_HUM: u8 = 0xF2;
+/// Status register.
 pub const REG_STATUS: u8 = 0xF3;
+/// Temperature/pressure oversampling and mode register.
 pub const REG_CTRL_MEAS: u8 = 0xF4;
+/// Standby and filter register.
 pub const REG_CONFIG: u8 = 0xF5;
+/// First data register (pressure MSB).
 pub const REG_DATA: u8 = 0xF7;
 
+/// Value written to [`REG_RESET`] to reset the chip.
 pub const RESET_MAGIC: u8 = 0xB6;
 
 /// Calibration coefficients as stored in the sensor's NVM.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Calibration {
+    /// dig_T1.
     pub t1: u16,
+    /// dig_T2.
     pub t2: i16,
+    /// dig_T3.
     pub t3: i16,
+    /// dig_P1.
     pub p1: u16,
+    /// dig_P2.
     pub p2: i16,
+    /// dig_P3.
     pub p3: i16,
+    /// dig_P4.
     pub p4: i16,
+    /// dig_P5.
     pub p5: i16,
+    /// dig_P6.
     pub p6: i16,
+    /// dig_P7.
     pub p7: i16,
+    /// dig_P8.
     pub p8: i16,
+    /// dig_P9.
     pub p9: i16,
+    /// dig_H1.
     pub h1: u8,
+    /// dig_H2.
     pub h2: u16,
+    /// dig_H3.
     pub h3: u8,
+    /// dig_H4.
     pub h4: i16,
+    /// dig_H5.
     pub h5: i16,
+    /// dig_H6.
     pub h6: i8,
 }
 
@@ -96,8 +128,11 @@ impl Calibration {
 /// Raw 20-bit ADC counts as read from 0xF7..0xFE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RawSample {
+    /// Raw temperature counts.
     pub adc_t: i32,
+    /// Raw pressure counts.
     pub adc_p: i32,
+    /// Raw humidity counts (16 bits; 0x8000 on a BMP280).
     pub adc_h: i32,
 }
 
@@ -130,20 +165,26 @@ impl RawSample {
 /// Compensated measurement in physical units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measurement {
+    /// Temperature in degrees Celsius.
     pub temp_c: f32,
+    /// Absolute (station) pressure in hPa.
     pub pressure_hpa: f32,
+    /// Relative humidity in percent (0 on a BMP280).
     pub humidity_pct: f32,
 }
 
 impl Measurement {
+    /// Temperature in hundredths of a degree, as stored in a [`crate::sample::Sample`].
     pub fn temp_c_x100(&self) -> i16 {
         crate::round_i32(self.temp_c * 100.0) as i16
     }
 
+    /// Humidity in hundredths of a percent, as stored in a sample.
     pub fn rh_x100(&self) -> u16 {
         crate::round_i32(self.humidity_pct * 100.0).clamp(0, 10000) as u16
     }
 
+    /// Pressure in hundredths of a hPa, as stored in a sample.
     pub fn pressure_hpa_x100(&self) -> u32 {
         crate::round_i32(self.pressure_hpa * 100.0).max(0) as u32
     }
