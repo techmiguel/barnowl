@@ -76,7 +76,7 @@ The values above are an illustration of the format, not a measurement.
 | `battery.present` | A cell is on the divider (2.5–4.4 V at GPIO34 × 2). |
 | `battery.percent` | Piecewise Li-ion curve, declared ±10 %. |
 | `battery.days_left`, `power.autonomy_days` | Duty-cycle model of README section 5 with the configured currents; `null` without a cell. |
-| `trends.*` | `rising`, `falling`, `stable` or `unknown`: latest reading against the one 1 h ago (3 h for pressure), with a deadband of 0.3 °C, 2 %RH and 0.3 hPa. Samples without a working sensor are never used. |
+| `trends.*` | `rising`, `falling`, `stable` or `unknown`: latest reading against the one 1 h ago (3 h for pressure), with a deadband of 0.3 °C, 2 %RH and 0.3 hPa. Samples without a working sensor, or older than twice that time, are never used. |
 | `alerts[].since` | Onset, Unix seconds: the start of the evidence window for rain and mold, the first sample that met the condition for cold and station health. Rebuilt from the journal on every wake. `0` when inactive. |
 | `power.mode` | `normal`, `eco` (≤ 25 %, left at 30 %) or `survival` (≤ 12 %, left at 17 %). |
 | `power.interval_s` | Effective interval for the mode. |
