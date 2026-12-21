@@ -6,7 +6,7 @@
 //! 0x3F0000  state A (4 KiB)
 //! 0x3F1000  state B (4 KiB, alternate)
 //! 0x3F2000  journal, 14 sectors of 4 KiB
-//! 0x3FA000  unused
+//! 0x400000  end of the 4 MiB flash
 //! ```
 //!
 //! The journal appends one 20-byte record per wake. A sector holds 204 records

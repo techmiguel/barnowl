@@ -9,18 +9,26 @@
 use crate::battery::lipo_percent;
 use crate::history::History;
 
+/// Rain likely: the pressure fell over the rain window. Bit 0 in the journal.
 pub const ALERT_RAIN: u8 = 0;
+/// Mold risk: the mean humidity stayed high over the mold window. Bit 1.
 pub const ALERT_MOLD: u8 = 1;
+/// Extreme cold, with a release threshold above the trigger. Bit 2.
 pub const ALERT_COLD: u8 = 2;
+/// Check the station: the sensor does not answer or the battery is low. Bit 3.
 pub const ALERT_SELF: u8 = 3;
+/// Number of alerts.
 pub const ALERT_COUNT: usize = 4;
+/// Mask with every alert bit set.
 pub const ALERT_ALL: u8 = 0x0F;
 
 /// Static description of one alert. These strings are part of the contract:
 /// they are shown on the screen and in `/api/v1/now`.
 #[derive(Clone, Copy)]
 pub struct AlertInfo {
+    /// One of the `ALERT_*` ids.
     pub id: u8,
+    /// Spanish name served by the API (`"lluvia"`, `"moho"`...).
     pub name: &'static str,
     /// Short ASCII message that fits on the 128x64 OLED.
     pub message: &'static str,
@@ -30,6 +38,7 @@ pub struct AlertInfo {
     pub api: &'static str,
 }
 
+/// Description of every alert, indexed by id.
 pub const ALERT_INFOS: [AlertInfo; ALERT_COUNT] = [
     AlertInfo {
         id: ALERT_RAIN,
@@ -61,6 +70,7 @@ pub const ALERT_INFOS: [AlertInfo; ALERT_COUNT] = [
     },
 ];
 
+/// Description of the alert `id` (taken modulo [`ALERT_COUNT`]).
 pub fn info(id: u8) -> &'static AlertInfo {
     &ALERT_INFOS[id as usize % ALERT_COUNT]
 }
@@ -73,6 +83,7 @@ pub struct Alerts {
 }
 
 impl Alerts {
+    /// No alert active.
     pub const fn none() -> Self {
         Self {
             bits: 0,
@@ -80,30 +91,37 @@ impl Alerts {
         }
     }
 
+    /// Build a state from its bit mask and onsets (Unix seconds, by id).
     pub const fn from_parts(bits: u8, since: [u32; ALERT_COUNT]) -> Self {
         Self { bits, since }
     }
 
+    /// Bit mask of the active alerts, as stored in the journal.
     pub const fn bits(&self) -> u8 {
         self.bits
     }
 
+    /// Onset of alert `id` in Unix seconds; meaningless when it is not active.
     pub const fn since(&self, id: u8) -> u32 {
         self.since[id as usize % ALERT_COUNT]
     }
 
+    /// Whether alert `id` is active.
     pub const fn is_active(&self, id: u8) -> bool {
         self.bits & (1 << (id as usize % ALERT_COUNT)) != 0
     }
 
+    /// Whether any alert is active.
     pub const fn any(&self) -> bool {
         self.bits != 0
     }
 
+    /// Number of active alerts.
     pub const fn count(&self) -> u32 {
         self.bits.count_ones()
     }
 
+    /// Mark alert `id` active since `since`.
     pub fn set(&mut self, id: u8, since: u32) {
         let index = id as usize % ALERT_COUNT;
         self.bits |= 1 << index;
@@ -173,14 +191,23 @@ impl Alerts {
 /// Thresholds, in the units the station actually compares.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thresholds {
+    /// Pressure drop over the window that raises rain, hPa.
     pub rain_drop_hpa: f32,
+    /// Drop below which an active rain alert clears, hPa.
     pub rain_clear_drop_hpa: f32,
+    /// Rain window, seconds (3 h).
     pub rain_window_s: u32,
+    /// Mean relative humidity that raises mold, percent.
     pub mold_rh: f32,
+    /// Mean humidity below which an active mold alert clears, percent.
     pub mold_clear_rh: f32,
+    /// Mold window, seconds (6 h).
     pub mold_window_s: u32,
+    /// Temperature at or below which cold is raised, degrees Celsius.
     pub cold_c: f32,
+    /// Temperature above which an active cold alert clears, degrees Celsius.
     pub cold_clear_c: f32,
+    /// Charge at or below which the station-health alert is raised, percent.
     pub low_battery_pct: u8,
 }
 
@@ -200,13 +227,19 @@ impl Default for Thresholds {
     }
 }
 
+/// Everything [`evaluate`] looks at.
 pub struct Inputs<'a> {
+    /// Measured samples, oldest first, including the current one.
     pub history: &'a History,
+    /// Current Unix time, or 0 when the clock is unknown.
     pub now: u32,
+    /// Whether the current reading is complete.
     pub sensor_ok: bool,
+    /// State of charge, or `None` without a cell.
     pub battery_percent: Option<u8>,
     /// Previous alert state, used only for hysteresis and onset retention.
     pub previous: Alerts,
+    /// Thresholds from the configuration.
     pub thresholds: Thresholds,
 }
 

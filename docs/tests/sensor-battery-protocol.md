@@ -114,8 +114,9 @@ with the default configuration:
 
 - Banner priority: `self` > `cold` > `rain` > `mold`. With more than one alert
   the banner adds `+1`, `+2`… at the right.
-- `since` in `/api/v1/now` is the Unix time when the alert started, rebuilt
-  from history after a reboot.
+- `since` in `/api/v1/now` is the Unix time when the evidence for the alert
+  starts (the start of the window for rain and mold, the first matching sample
+  for cold and health), rebuilt from the journal on every wake.
 - The alert decision in the bench loop uses the history **before** the
   current reading is added, so an alert appears one cycle (5 s) after the
   reading that crosses the threshold.
@@ -182,7 +183,23 @@ The OLED shows: the IP (or `BARNOWL` and the network state) in the header,
 `21.4C`, pressure in whole hPa, `HR 48%`, the battery as `BAT 87%`, `USB` or
 `SIN BAT`, days left, and the banner in the bottom strip. Missing values are
 `--.-C`, `----` and `HR --%`. `ECO` and `SOS` appear in the header at ≤ 25 %
-and ≤ 12 % battery.
+and ≤ 12 % battery, and stay until 30 % and 17 %.
+
+### 3.6 Changes after 0.3.1 to check on the board
+
+The branches merged after v0.3.1 changed the firmware in ways that only host
+tests have seen. Flash a build of `main` (not the v0.3.1 image) to check them
+during the steps below:
+
+| Change | What to look for | Step |
+|---|---|---|
+| Alert onsets survive deep sleep | In battery mode, `since` of an active alert stays the same across two publish windows (it used to move forward every wake) | 5.10 |
+| One sensor read per wake | In battery mode the serial log shows one `t=...` line per wake, and `/api/v1/history` has one entry per wake, not two a second apart | 5.10 |
+| Trends ignore failed reads | After reconnecting the sensor (5.7), no arrow from a 0 °C reference: trends stay `unknown` or `stable` until an hour of valid readings exists | 5.7 |
+| Eco/survival hysteresis, 16 ADC reads | Near 25 %, `power.mode` does not alternate between `normal` and `eco` on consecutive wakes; `battery.mv` moves less between wakes than on v0.3.1 | 5.9, 5.10 |
+| Station counters | `power.wakes` grows by one per battery wake; `power.total_awake_s` grows by the wake length, quiet wakes included | 5.10 |
+| Form bodies and UTF-8 | The setup form works from a phone browser; a network name with `ñ` or an accent (a phone hotspot is the easy way) is joined | 5.3 |
+| History size | After 24 h of history, `GET /api/v1/history?hours=24` answers in full and the station keeps running (the JSON is about 40 KiB on a 72 KiB heap shared with Wi-Fi) | 5.8 |
 
 ## 4. Differences between the code and the documentation
 
@@ -257,7 +274,7 @@ Keep: a photo of the wiring.
    espflash write-bin --chip esp32 --port <port> 0x0 barnowl-v0.3.1.bin
    ```
 
-   Before that, build `main` and flash with espflash **3.3** (README §3).
+   Before that, build `main` and flash with espflash **3.3** (README §8).
    espflash 4.x does not boot this rev 1.0 board.
 2. For a clean start (optional; erases journal, configuration and Wi-Fi):
 

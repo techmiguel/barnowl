@@ -10,6 +10,7 @@ use crate::sample::Sample;
 /// 24 hours at one sample every five minutes.
 pub const HISTORY_CAPACITY: usize = 288;
 
+/// Ring of the newest [`HISTORY_CAPACITY`] samples, oldest first.
 #[derive(Clone)]
 pub struct History {
     buf: [Sample; HISTORY_CAPACITY],
@@ -25,6 +26,7 @@ impl Default for History {
 }
 
 impl History {
+    /// An empty history.
     pub const fn new() -> Self {
         Self {
             buf: [Sample::ZERO; HISTORY_CAPACITY],
@@ -33,27 +35,33 @@ impl History {
         }
     }
 
+    /// Remove every sample.
     pub fn clear(&mut self) {
         self.head = 0;
         self.len = 0;
     }
 
+    /// Number of samples held.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Whether no sample is held.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
+    /// Whether the ring is full (the next push drops the oldest sample).
     pub fn is_full(&self) -> bool {
         self.len == HISTORY_CAPACITY
     }
 
+    /// Most samples the ring holds.
     pub fn capacity(&self) -> usize {
         HISTORY_CAPACITY
     }
 
+    /// Append `sample`, dropping the oldest one when full.
     pub fn push(&mut self, sample: Sample) {
         if self.len < HISTORY_CAPACITY {
             let index = (self.head + self.len) % HISTORY_CAPACITY;
@@ -87,6 +95,7 @@ impl History {
             .map(move |offset| &self.buf[(self.head + offset) % HISTORY_CAPACITY])
     }
 
+    /// Sample `index`, counted from the oldest.
     pub fn get(&self, index: usize) -> Option<&Sample> {
         if index >= self.len {
             None
@@ -95,10 +104,12 @@ impl History {
         }
     }
 
+    /// Oldest sample held.
     pub fn oldest(&self) -> Option<&Sample> {
         self.get(0)
     }
 
+    /// Newest sample held.
     pub fn latest(&self) -> Option<&Sample> {
         self.get(self.len.saturating_sub(1))
     }

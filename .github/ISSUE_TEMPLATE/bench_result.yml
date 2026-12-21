@@ -1,0 +1,24 @@
+name: Bench result
+description: A measurement on real hardware (currents, autonomy, sensor comparison).
+labels: [measurement]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Board, cell (rated capacity), regulator, instruments and their ranges.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What was measured
+      description: Values with units and the conditions. Attach the CSV from tools/barnowl_log.py if there is one.
+    validations:
+      required: true

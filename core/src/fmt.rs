@@ -31,14 +31,17 @@ pub fn fmt_fixed(w: &mut impl Write, value: f32, decimals: u8) -> fmt::Result {
     Ok(())
 }
 
+/// Temperature with one decimal.
 pub fn fmt_temp(w: &mut impl Write, temp_c: f32) -> fmt::Result {
     fmt_fixed(w, temp_c, 1)
 }
 
+/// Pressure with one decimal.
 pub fn fmt_pressure(w: &mut impl Write, hpa: f32) -> fmt::Result {
     fmt_fixed(w, hpa, 1)
 }
 
+/// Percentage without decimals.
 pub fn fmt_percent(w: &mut impl Write, percent: f32) -> fmt::Result {
     fmt_fixed(w, percent, 0)
 }

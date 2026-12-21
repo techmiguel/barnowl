@@ -6,11 +6,16 @@
 
 use crate::history::History;
 
+/// Direction of a quantity over its trend window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trend {
+    /// Not enough history, or no valid reading.
     Unknown,
+    /// Fell by at least the deadband.
     Falling,
+    /// Within the deadband.
     Stable,
+    /// Rose by at least the deadband.
     Rising,
 }
 
@@ -25,6 +30,7 @@ impl Trend {
         }
     }
 
+    /// Spanish label for the dashboard.
     pub const fn label_es(self) -> &'static str {
         match self {
             Self::Unknown => "sin datos",
@@ -34,6 +40,7 @@ impl Trend {
         }
     }
 
+    /// Identifier served by the API.
     pub const fn api(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
@@ -44,6 +51,7 @@ impl Trend {
     }
 }
 
+/// Classify the change from `reference` to `current` with a symmetric deadband.
 pub fn classify(current: f32, reference: f32, deadband: f32) -> Trend {
     let delta = current - reference;
     if delta >= deadband {

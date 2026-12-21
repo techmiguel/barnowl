@@ -3,7 +3,7 @@
 
 Three numbers are put side by side, all as "days from a full cell":
 
-1. Firmware model: the README section 7 formula with the currents stored in
+1. Firmware model: the README section 5 formula with the currents stored in
    the station's Config (`awake_current_ma`, `sleep_current_ua`) and the
    `awake_ms` that the API reported. The station itself uses a moving average
    of whole wakes (HTTP window and quiet wakes included), so its own
@@ -142,7 +142,7 @@ def load_settings(config_path: Optional[str], args: argparse.Namespace) -> Setti
 
 
 def firmware_current_ma(interval_s: float, awake_ms: float, awake_ma: float, sleep_ua: float) -> float:
-    """README section 7, as core::battery::average_current_ma computes it."""
+    """README section 5, as core::battery::average_current_ma computes it."""
     if interval_s <= 0:
         return awake_ma
     fraction = min(max(awake_ms / (interval_s * 1000.0), 0.0), 1.0)
@@ -391,7 +391,7 @@ def report(result: Dict[str, object], settings: Settings) -> str:
         lines += [
             "",
             f"{'source':<34}{'I_avg (mA)':>12}{'days from full':>16}",
-            f"{'firmware model (Config, README 7)':<34}{_fmt(result.get('firmware_ma'), 2):>12}"
+            f"{'firmware model (Config, README 5)':<34}{_fmt(result.get('firmware_ma'), 2):>12}"
             f"{_fmt(result.get('firmware_days')):>16}",
             f"{'station autonomy_days / percent':<34}{'':>12}{_fmt(result.get('station_days')):>16}",
             f"{'measured-input model':<34}{_fmt(result.get('measured_model_ma'), 2):>12}"
