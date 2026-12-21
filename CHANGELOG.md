@@ -3,9 +3,23 @@
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
 ## 0.3.1 · unreleased
+Firmware
 - The firmware and the core report their real version (0.3.1); tags v0.1.1 to v0.3.0 still reported 0.1.0.
+- Battery mode: a configuration posted during the publish window is applied (with a reset when the window closes) instead of being acknowledged and dropped.
+- Awake statistics behind `autonomy_days` survive deep sleep in RTC memory, reach flash at most once per hour, and cover the whole wake, HTTP window included.
+- Mold alert needs 70 % coverage of its 6 h window, like rain.
+- Bench mode keeps one history entry per interval, so the 3 h and 6 h alert windows fit and rain can fire there.
+- On the barnowl-lp board (rev 3), GPIO25 switches the peripheral rail.
+
+Tooling and docs
 - CI: host tests, clippy and rustfmt for the core, and an ESP32 firmware build, on every push and pull request.
+- Tagged releases build the merged firmware image and publish it with its ELF and SHA-256 sums.
+- `tools/`: logger for `/api/v1/now` and a comparison of measured autonomy against the model.
+- `docs/tests/`: bench protocol and report template for the sensor, battery and alerts.
+- `hardware/barnowl-lp/`: low-power board design (KiCad project, Gerber, BOM and CPL for JLCPCB, kicad-verify config). Demonstration design, not fabricated.
 - License files carry the author's full name.
+
+Not yet tested on a board: the battery-mode fixes, the RTC carry across deep sleep and the barnowl-lp board.
 
 ## 0.3.0 · 2026-12-14
 - Once on the network, the OLED header shows the station's IPv4 address (`AP 192.168.4.1` in provisioning mode).

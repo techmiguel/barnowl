@@ -203,8 +203,8 @@ are for the owner to decide.
    the network was gone") reads as more than the code checks.
 5. **The network state is set once per boot.** After the Wi-Fi drops, the
    OLED header and `network.state` keep showing the old IP and `online`.
-6. **Version:** on `main` the API still reports `"version": "0.1.0"`; the fix
-   is the unmerged `release/0.3.1` branch.
+6. **Version:** firmware before v0.3.1 reports `"version": "0.1.0"` whatever
+   its tag; from v0.3.1 on, the API reports the real version.
 7. **Roadmap vs code, minimum interval:** in battery mode the interval is at
    least 60 s, whatever `interval` says (`effective_interval_s`).
 8. **Wi-Fi failures erase the credentials.** In bench mode, a boot that gets
