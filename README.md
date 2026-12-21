@@ -19,10 +19,10 @@ forecast.
 
 | | |
 |---|---|
-| **Firmware** | [v0.4.0](https://github.com/techmiguel/barnowl/releases/latest): merged image, ELF and SHA-256 sums, built by CI from the tag ([changes](CHANGELOG.md)) |
-| **Decision logic** | `barnowl-core`: `no_std`, no dependencies, no `unsafe`; 80 unit tests, 18 property tests and a replayed day on the host, on every push |
+| **Firmware** | [v0.4.1](https://github.com/techmiguel/barnowl/releases/latest): merged image, ELF and SHA-256 sums, built by CI from the tag ([changes](CHANGELOG.md)) |
+| **Decision logic** | `barnowl-core`: `no_std`, no dependencies, no `unsafe`; 82 unit tests, 18 property tests and a replayed day on the host, on every push |
 | **Tested on the board** | Boot, OLED, provisioning AP and DHCP, API, persisted configuration, deep sleep, flash journal (devkit, without sensor or cell) |
-| **Not yet tested on the board** | Real AHT20/BMP280, the cell and its divider, SNTP, autonomy, and every change in 0.4.0: bench test of the v0.4.0 image in progress ([protocol](docs/tests/sensor-battery-protocol.md)) |
+| **Not yet tested on the board** | Real AHT20/BMP280, the cell and its divider, SNTP, autonomy, and every change in 0.4.0 and 0.4.1: bench test in progress, started on the v0.4.0 image and continued on v0.4.1 ([protocol](docs/tests/sensor-battery-protocol.md)) |
 | **Low-power board** | [barnowl-lp](hardware/README.md): KiCad 10 design, kicad-verify fab gate PASS, ~15–17 µA asleep **estimated**. Not fabricated |
 
 Contents: [quick start](#1-quick-start) · [how it works](#2-how-it-works) ·
@@ -40,14 +40,14 @@ You need the board (section 3), a USB cable and
 (not 4.x: its bootloader needs ESP32 rev 3).
 
 ```sh
-# from the latest release: barnowl-v0.4.0.bin and SHA256SUMS
+# from the latest release: barnowl-v0.4.1.bin and SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-espflash write-bin --chip esp32 --port /dev/ttyUSB0 0x0 barnowl-v0.4.0.bin
+espflash write-bin --chip esp32 --port /dev/ttyUSB0 0x0 barnowl-v0.4.1.bin
 espflash monitor --chip esp32 --port /dev/ttyUSB0
 ```
 
 On Windows the port is `COM4` or similar, and `certutil -hashfile
-barnowl-v0.4.0.bin SHA256` prints the hash to compare with the line in
+barnowl-v0.4.1.bin SHA256` prints the hash to compare with the line in
 `SHA256SUMS`. The image holds bootloader, partition table
 and application and goes at `0x0`; it stops before the `storage` partition,
 so the journal and the configuration survive an update.

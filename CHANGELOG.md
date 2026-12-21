@@ -2,9 +2,12 @@
 
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
-## Unreleased
+## 0.4.1 · 2026-12-21
 
-Not yet tested on a board.
+Patch version: fixes for what the first bench session of the v0.4.0 image
+showed (BO-T1, steps 5.2 to 5.7). No API or flash format changes. Built and
+tested on the host and in CI (ESP32 build included); **none of it has been
+tested on a board yet**.
 
 Firmware
 - A failed join no longer erases the saved network. The station opens `barnowl-setup` for 10 minutes and then tries the saved network again; a power cycle or a reset also tries it.
@@ -12,6 +15,10 @@ Firmware
 - An AHT20 whose humidity is stuck at full scale is no longer reported as 100 %RH when the DHT11 does not answer: the humidity is missing and the station-health alert is raised.
 - Trends ignore samples older than twice their window (2 h, or 6 h for pressure). After a long time switched off, the arrows compared with samples from before the outage.
 - After a power loss or an EN reset the restored clock is reported as not synced (`~`, `time_synced: false`) until SNTP or the setup form sets it. It used to inherit the flag of the last sample.
+
+Upgrading from 0.4.0
+- Flash the image at `0x0` as before; the `storage` partition is kept, with the configuration, the Wi-Fi credentials, the journal and the statistics.
+- Journal samples written by 0.4.0 after a power loss may carry a time days in the past. The trends ignore them; `/api/v1/history` leaves out those older than 24 h.
 
 ## 0.4.0 · 2026-12-21
 
