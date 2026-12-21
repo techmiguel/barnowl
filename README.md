@@ -327,6 +327,10 @@ On hardware (ESP32 rev1 board, no sensor and no cell):
 
 Still pending hardware: a real AHT20/BMP280, a cell and battery divider, SNTP
 against an Internet-connected network, and the three-week autonomy measurement.
+The procedure for the sensor, battery and alert test is in
+[docs/tests/sensor-battery-protocol.md](docs/tests/sensor-battery-protocol.md),
+with a report template next to it; `tools/api_snapshot.py` saves what the API
+serves for those reports.
 
 ---
 
@@ -353,6 +357,8 @@ src/
   net.rs              Wi-Fi, SNTP, HTTP, DHCP, provisioning
   pending.rs          RTC-staged config across a reset
   timebase.rs         RTC + wall-clock handling
+docs/tests/           bench protocol and report template
+tools/                api_snapshot.py: saves the local API for reports
 partitions.csv        factory 3.8 MiB + storage 64 KiB
 PINOUT.md             wiring
 ```

@@ -36,3 +36,7 @@ _*.html
 # Machine-local toolchain environment
 _env.ps1
 
+
+# Default output of tools/api_snapshot.py (copy what the report needs into docs/tests/data/)
+captures/
+__pycache__/
