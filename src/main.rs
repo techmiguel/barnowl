@@ -28,6 +28,7 @@ use barnowl_core::battery::{
     BatteryReading, autonomy_days, average_current_ma, battery_mv_from_adc, effective_interval_s,
     power_mode, publish_divisor,
 };
+use barnowl_core::config::Stats;
 use barnowl_core::history::History;
 use barnowl_core::sample::{
     FLAG_BATTERY_PRESENT, FLAG_SENSOR_OK, FLAG_TIME_SYNCED, FLAG_USB_POWERED, Sample,
@@ -86,10 +87,14 @@ async fn main(spawner: Spawner) -> ! {
 
     // ---- persistence -----------------------------------------------------
     let mut storage = Storage::new().expect("flash storage");
-    let (mut station_config, mut stats) = storage.load_state();
+    let (mut station_config, flash_stats) = storage.load_state();
+    // In battery mode every wake is a fresh boot: the statistics of the wakes
+    // since the last hourly flash save are carried in RTC slow memory.
+    let (mut stats, mut stats_saved_at) = Stats::pick(flash_stats, pending::carried_stats());
     let mut history = History::new();
     storage.load_history(&mut history);
     stats.boot_count = stats.boot_count.wrapping_add(1);
+    pending::store_stats(&stats, stats_saved_at);
 
     // A provisioning/config change is staged in RTC slow memory across the
     // software reset, then written to flash here, before the radio exists.
@@ -277,6 +282,11 @@ async fn main(spawner: Spawner) -> ! {
         if storage.state_seq() == 0 {
             let _ = storage.save_state(&station_config, &stats);
         }
+        // The hourly statistics save also happens here, before the radio.
+        if Stats::save_due(now, stats_saved_at) && storage.save_state(&station_config, &stats) {
+            stats_saved_at = now;
+            pending::store_stats(&stats, stats_saved_at);
+        }
     }
 
     // ---- Wi-Fi -----------------------------------------------------------
@@ -284,7 +294,6 @@ async fn main(spawner: Spawner) -> ! {
     let mut wifi_stack: Option<Stack<'static>> = None;
     let mut net_state = NetState::Off;
     let mut ip = None;
-    let mut wifi_started = false;
 
     let wifi_needed = bench || (station_config.has_wifi() && publish_now);
     if wifi_needed {
@@ -392,10 +401,8 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     // ---- one wake --------------------------------------------------------
-    wifi_started = wifi_needed;
     let mut fb = FrameBuffer::new();
     let delay = Delay::new();
-    let mut last_saved = now;
 
     loop {
         now = timebase::now(&rtc);
@@ -460,7 +467,9 @@ async fn main(spawner: Spawner) -> ! {
         )
         .with_alerts(alerts.bits())
         .with_mode(mode.as_u8());
-        history.push(sample);
+        // Bench mode measures every 5 s; keeping history entries one interval
+        // apart lets the 3 h and 6 h windows fit in the RAM ring there too.
+        history.record(sample, interval_s);
 
         let awake_ms = ((rtc.time_since_boot().to_micros().saturating_sub(boot_us)) / 1000) as u32;
         let avg_ma = average_current_ma(
@@ -532,6 +541,9 @@ async fn main(spawner: Spawner) -> ! {
         );
 
         if bench {
+            // The chip never sleeps in bench mode, so there is no per-wake
+            // awake time to average; only the counters are carried.
+            pending::store_stats(&stats, stats_saved_at);
             if let Some(update) = net::poll_setup() {
                 // The radio is running; stage the change in RTC slow memory and
                 // reset. The next boot writes flash before Wi-Fi starts.
@@ -544,11 +556,6 @@ async fn main(spawner: Spawner) -> ! {
                 esp_hal::reset::software_reset();
                 Timer::after(EmbassyDuration::from_secs(1)).await;
             }
-            stats.note_awake(awake_ms);
-            if now.saturating_sub(last_saved) >= 3600 && !wifi_started {
-                let _ = storage.save_state(&station_config, &stats);
-                last_saved = now;
-            }
             Timer::after(EmbassyDuration::from_secs(5)).await;
         } else {
             if let Some(stack) = wifi_stack {
@@ -560,11 +567,24 @@ async fn main(spawner: Spawner) -> ! {
                 net::serve(stack, Some(deadline)).await;
             }
 
-            stats.note_awake(awake_ms);
-            if now.saturating_sub(last_saved) >= 3600 && !wifi_started {
-                let _ = storage.save_state(&station_config, &stats);
-                last_saved = now;
+            // The whole wake, HTTP window included, feeds the autonomy model.
+            let wake_ms =
+                ((rtc.time_since_boot().to_micros().saturating_sub(boot_us)) / 1000) as u32;
+            stats.note_awake(wake_ms);
+            pending::store_stats(&stats, stats_saved_at);
+
+            // A configuration posted during the HTTP window: stage it and
+            // reset, so the next boot writes it to flash before the radio.
+            if let Some(update) = net::poll_setup() {
+                pending::store(&update.config, update.epoch);
+                println!(
+                    "config: staged for reset (setup={})",
+                    update.epoch.is_some()
+                );
+                Timer::after(EmbassyDuration::from_secs(1)).await;
+                esp_hal::reset::software_reset();
             }
+
             let _ = display.power(&mut i2c, false);
             println!("sleep {}s", interval_s);
             delay.delay_millis(20);

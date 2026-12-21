@@ -131,23 +131,58 @@ impl History {
         }
     }
 
-    /// Mean relative humidity over the last `window_s` seconds, if there are at
-    /// least four valid samples.
+    /// Add a sample while keeping consecutive entries at least `min_spacing_s`
+    /// apart.
+    ///
+    /// The newest entry is replaced, instead of a new one being added, while it
+    /// is less than `min_spacing_s` newer than the entry before it. The newest
+    /// entry is therefore always the latest reading, and a caller that measures
+    /// every few seconds (bench mode) still keeps a history whose windows span
+    /// hours, as in battery mode. Samples without a wall-clock time, or a clock
+    /// that moved backwards, are always added.
+    pub fn record(&mut self, sample: Sample, min_spacing_s: u32) {
+        if self.len >= 2 && sample.ts != 0 {
+            let latest = self.buf[(self.head + self.len - 1) % HISTORY_CAPACITY];
+            let before = self.buf[(self.head + self.len - 2) % HISTORY_CAPACITY];
+            if latest.ts != 0
+                && before.ts != 0
+                && sample.ts >= latest.ts
+                && latest.ts >= before.ts
+                && latest.ts - before.ts < min_spacing_s
+            {
+                self.buf[(self.head + self.len - 1) % HISTORY_CAPACITY] = sample;
+                return;
+            }
+        }
+        self.push(sample);
+    }
+
+    /// Mean relative humidity over the last `window_s` seconds.
+    ///
+    /// Returns `None` unless there are at least four valid samples spanning
+    /// 70 % of the window, the same coverage rule as the pressure drop.
     pub fn mean_rh(&self, now: u32, window_s: u32) -> Option<f32> {
         let cutoff = now.saturating_sub(window_s);
         let mut sum = 0.0f32;
         let mut count = 0u32;
+        let mut first_ts = None;
+        let mut last_ts = 0u32;
         for sample in self.iter() {
             if sample.ts != 0 && sample.ts >= cutoff && sample.ts <= now && sample.sensor_ok() {
                 sum += sample.rh_pct();
                 count += 1;
+                first_ts.get_or_insert(sample.ts);
+                last_ts = sample.ts;
             }
         }
-        if count >= 4 {
-            Some(sum / count as f32)
-        } else {
-            None
+        if count < 4 {
+            return None;
         }
+        let span = last_ts.saturating_sub(first_ts?);
+        if span < window_s.saturating_mul(7) / 10 {
+            return None;
+        }
+        Some(sum / count as f32)
     }
 
     /// Pressure drop in hPa over `window_s`: positive means falling pressure.
@@ -311,6 +346,38 @@ mod tests {
         }
         let mean = history.mean_rh(1_000_000 + 11 * 1800, 6 * 3600).unwrap();
         assert!((mean - 65.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn mean_humidity_needs_coverage() {
+        // Four humid samples five minutes apart after a reboot cover 15 min of
+        // a 6 h window: not enough to have an opinion.
+        let mut history = History::new();
+        for i in 0..4 {
+            history.push(sample(1_000_000 + i * 300, 20.0, 85.0, 1013.0));
+        }
+        assert_eq!(history.mean_rh(1_000_000 + 900, 6 * 3600), None);
+    }
+
+    #[test]
+    fn record_keeps_entries_spaced_and_the_latest_current() {
+        let mut history = History::new();
+        for i in 0..=120u32 {
+            history.record(sample(1_000_000 + i * 5, 20.0, 50.0, 1013.0), 300);
+        }
+        // 600 s of 5 s readings keep one entry every 300 s, the newest last.
+        let timestamps: std::vec::Vec<u32> = history.iter().map(|s| s.ts).collect();
+        assert_eq!(timestamps, std::vec![1_000_000, 1_000_300, 1_000_600]);
+        assert_eq!(history.latest().unwrap().ts, 1_000_600);
+    }
+
+    #[test]
+    fn record_without_wall_clock_always_appends() {
+        let mut history = History::new();
+        for _ in 0..5 {
+            history.record(sample(0, 20.0, 50.0, 1013.0), 300);
+        }
+        assert_eq!(history.len(), 5);
     }
 
     #[test]

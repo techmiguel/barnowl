@@ -270,17 +270,20 @@ set `sleep_current_ua` to ~50. With 50 µA and the same work the model gives ten
 of days; the final number must be measured with a multimeter and declared,
 ugly or not.
 
-The firmware measures `awake_ms` on every wake and exposes it in
-`/api/v1/now`. The displayed autonomy uses a moving average of that time. In
-bench mode (USB, no cell) `awake_ms` is time since boot, not a single wake.
+The firmware measures how long every wake lasts, from `main` to deep sleep
+(HTTP window included), and the displayed autonomy uses a moving average of
+that time over all wakes, publishing and quiet. The average lives in RTC
+memory across deep sleep and reaches flash at most once per hour, before the
+radio starts. `/api/v1/now` exposes `awake_ms` for the current wake up to the
+end of its measurement. In bench mode (USB, no cell) `awake_ms` is time since
+boot, not a single wake, and it does not feed the average.
 
 Measured currents, wake lengths and autonomy: **not yet measured**. The
 procedure, a logger for `/api/v1/now` that survives the station's sleep and
 network cuts, and a script that compares the measured drain with this model are
 in [docs/autonomy-test.md](docs/autonomy-test.md) and `tools/`. Note that the
-API's `awake_ms` stops before the 8 s HTTP window of a publishing wake, so the
-model above underestimates publishing wakes; the comparison script accounts
-for it.
+API's `awake_ms` stops before the 8 s HTTP window of a publishing wake; the
+comparison script accounts for it.
 
 ---
 
@@ -291,7 +294,7 @@ for it.
 | normal | battery > 25 % | configured interval |
 | eco | battery ≤ 25 % | interval ×2, publish every 2nd wake, banner `ECO` |
 | survival | battery ≤ 12 % | interval ×4, publish every 4th wake, banner `SOS` |
-| bench | USB without a cell, or no Wi-Fi configured | never sleeps; continuous HTTP; measures every 5 s |
+| bench | USB without a cell, or no Wi-Fi configured | never sleeps; continuous HTTP; measures every 5 s, keeps one history entry per interval |
 | provisioning | no credentials | open AP `barnowl-setup`, DHCP and setup form |
 
 In battery mode the display is turned off before sleeping and reinitialized on
@@ -305,7 +308,9 @@ writing flash with Wi-Fi active silently loses writes.
 
 Configuration changes are staged in RTC slow memory, the station resets, and the
 next boot writes them to flash before starting the radio. That is why
-`POST /api/v1/config` returns `restart: true`.
+`POST /api/v1/config` returns `restart: true`. In battery mode the API only
+answers during a publish window; a change posted then is staged and applied
+when that window closes.
 
 ---
 
@@ -317,7 +322,7 @@ Pure logic (host, no hardware):
 cargo +stable-x86_64-pc-windows-msvc test -p barnowl-core --target x86_64-pc-windows-msvc
 ```
 
-58 tests cover: CRC and sample packing, history ring, windows and coverage,
+67 tests cover: CRC and sample packing, history ring, windows and coverage,
 trends, Li-ion curve, autonomy, thresholds and hysteresis for all four alerts,
 BME280 compensation against the datasheet example, AHT20 (20-bit values + CRC),
 DHT11 checksum/decoding, date/time formatting, and configuration serialization.
@@ -351,7 +356,7 @@ python3 -m unittest discover -s tools -p "test_*.py"
 ## 10. Layout
 
 ```
-core/                 pure logic, no hardware (58 tests)
+core/                 pure logic, no hardware (67 tests)
   aht20.rs            AHT20 decoding + CRC
   bme280.rs           BME280/BMP280 compensation
   dht11.rs            DHT11 checksum + integer/tenths decoding

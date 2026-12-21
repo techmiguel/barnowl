@@ -83,18 +83,18 @@ Cold source: gel packs / freezer / other:
 
 Photos: `data/YYYY-MM-DD/cold-banner.jpg`, `data/YYYY-MM-DD/cold-cleared.jpg`
 
-## 5.6 Mold alert (bench mode, ~24 min window)
+## 5.6 Mold alert (bench mode, 6 h window)
 
 Mean humidity before the humid box: %. Humidity reached in the box: %.
 
 | Event | Expected | Time | Minutes since change | Humidity (%) | Observed |
 |---|---|---|---|---|---|
 | Into the humid box | — | | 0 | | |
-| Onset | mean of the RAM ring ≥ 70 %, `! RIESGO DE MOHO`, `alerts=0010` | | | | |
+| Onset | mean of the last 6 h ≥ 70 %, `! RIESGO DE MOHO`, `alerts=0010` | | | | |
 | Out of the box | — | | 0 | | |
 | Clear | mean < 65 % | | | | |
 
-6 h test in battery mode: done / not done (reason). If done, onset after h.
+Hours of dry air before the box: h. Any reboot during the test: yes / no.
 
 Photo: `data/YYYY-MM-DD/mold-banner.jpg`
 
@@ -150,7 +150,7 @@ Log of two or three wakes: `data/YYYY-MM-DD/serial-battery.log`
 
 ## 5.11 Rain alert
 
-Done / not done (reason). Method: weather / altitude step ( m).
+Done / not done (reason). Method: weather / altitude step ( m). Mode: bench / battery.
 
 | Event | Time | Station p (hPa) | Weather station trend | Observed |
 |---|---|---|---|---|

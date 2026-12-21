@@ -5,7 +5,9 @@ Three numbers are put side by side, all as "days from a full cell":
 
 1. Firmware model: the README section 7 formula with the currents stored in
    the station's Config (`awake_current_ma`, `sleep_current_ua`) and the
-   `awake_ms` that the API reported. This is what the station shows.
+   `awake_ms` that the API reported. The station itself uses a moving average
+   of whole wakes (HTTP window and quiet wakes included), so its own
+   `autonomy_days` is printed alongside and can differ.
 2. Measured-input model: the same duty cycle with currents and wake times
    measured by hand (multimeter or INA219). Publishing wakes (radio on) and
    quiet wakes (no radio) are kept apart, because the firmware only opens the
@@ -232,7 +234,7 @@ def analyse(rows: List[Row], settings: Settings, args: argparse.Namespace) -> Di
     def interval_of(row: Row) -> Optional[float]:
         return float(row.interval_s) if row.interval_s else None
 
-    # 1. Firmware model, as the station computes it, with the logged awake_ms.
+    # 1. Firmware model: the station's formula with the logged awake_ms.
     def fw_current(row: Row) -> Optional[float]:
         interval = interval_of(row)
         if interval is None or row.awake_ms is None:
