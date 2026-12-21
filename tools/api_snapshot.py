@@ -13,7 +13,8 @@ few wakes) and take the snapshot as soon as the station answers:
     python3 tools/api_snapshot.py 192.168.1.50 --wait 1200
 
 Poll /api/v1/now every 10 s and keep one JSON line per answer, printing a
-short summary (temperature, humidity, pressure, battery, active alerts):
+short summary (version, readings, battery, power mode, wake counters and the
+active alerts with their onset):
 
     python3 tools/api_snapshot.py 192.168.1.50 --watch 10 --out captures/cold
 
@@ -54,18 +55,21 @@ def alert_names(mask):
 
 
 def active_alerts(now):
-    return "+".join(a["id"] for a in now.get("alerts", []) if a.get("active")) or "-"
+    """Active alert ids with their onset, e.g. "cold@1797182738+self@1797190000"."""
+    return "+".join(f"{a['id']}@{a.get('since')}" for a in now.get("alerts", []) if a.get("active")) or "-"
 
 
 def summary(now):
     sensor = now.get("sensor", {})
     battery = now.get("battery", {})
     power = now.get("power", {})
+    # wakes and total_awake_s exist from firmware 0.4.0 on; older firmware prints None.
     return (
-        f"t={now.get('now')} synced={now.get('time_synced')} "
+        f"v={now.get('version')} t={now.get('now')} synced={now.get('time_synced')} "
         f"ok={sensor.get('ok')} temp={sensor.get('temp_c')} rh={sensor.get('rh_pct')} "
         f"p={sensor.get('pressure_hpa')} batt_mv={battery.get('mv')} pct={battery.get('percent')} "
         f"usb={battery.get('usb')} mode={power.get('mode')} awake_ms={power.get('awake_ms')} "
+        f"wakes={power.get('wakes')} total_awake_s={power.get('total_awake_s')} "
         f"alerts={active_alerts(now)}"
     )
 

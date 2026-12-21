@@ -7,14 +7,16 @@ for the report. The report itself is a copy of
 [`YYYY-MM-DD-sensor-bateria.md`](YYYY-MM-DD-sensor-bateria.md).
 
 **Status: protocol only.** It was written from the firmware source on `main`
-at `0e1ad92` (21 Dec 2026) and updated for the firmware fixes of BO-F1
+at `0e1ad92` (21 Dec 2026), updated for the firmware fixes of BO-F1
 (configuration in battery mode, awake-time statistics, mold coverage and the
-bench-mode history). Nothing in it has been run on hardware yet. Every
-"expected" value below is what the code says should happen; the test is there
-to find out whether it does.
+bench-mode history) and for release 0.4.0 (section 3.6). **The firmware under
+test is the v0.4.0 release image.** Nothing in this protocol has been run on
+hardware yet. Every "expected" value below is what the code says should
+happen; the test is there to find out whether it does.
 
 Contents:
 
+0. [Plan: checklist, order and duration](#0-plan-checklist-order-and-duration)
 1. [Safety](#1-safety)
 2. [Material](#2-material)
 3. [What the firmware does, from the code](#3-what-the-firmware-does-from-the-code)
@@ -24,6 +26,59 @@ Contents:
 7. [What goes into the report](#7-what-goes-into-the-report)
 
 ---
+
+## 0. Plan: checklist, order and duration
+
+### 0.1 Before the first day
+
+- [ ] The v0.4.0 release files downloaded and checked (section 5.2, step 1):
+      `barnowl-v0.4.0.bin` and `SHA256SUMS`.
+- [ ] `espflash --version` prints 3.3.x (4.x does not boot this board).
+- [ ] Python 3.8 or newer: `python tools/api_snapshot.py --help` answers from
+      the clone (`py` instead of `python` on some Windows installs).
+- [ ] `curl` available (`curl.exe` is built into Windows 10 and 11; in
+      Windows PowerShell 5 type `curl.exe`, because `curl` is another command
+      there).
+- [ ] Everything in section 2, including the reference thermohygrometer and
+      the weather station you will compare with, and the sensor altitude.
+- [ ] Gel packs frozen the day before (section 5.5).
+- [ ] Humid box ready (section 5.6).
+- [ ] Optional, for the UTF-8 check: a phone hotspot that can be renamed to a
+      name with `ñ` or an accent, for example `Cañón` (section 5.3).
+- [ ] Cell charged, with its protection board; charger and divider parts at
+      hand; section 1 read (sections 5.9 and 5.10, owner only).
+- [ ] The computer does not sleep: the mold test runs overnight and BO-T2
+      for three days.
+- [ ] Report copied from the template and `docs/tests/data/<date>/` created
+      (section 7). Serial monitor output saved for every step.
+
+### 0.2 Order and duration
+
+The order matters for one reason: the mold test (5.6) needs 6 h of history
+without a reset, and in bench mode a reset keeps only one history entry per
+boot. Everything that may need a reset comes before it, and the Wi-Fi outage
+(5.8), which must not reset, runs inside its dry period. The durations come
+from the procedure; the mold figures come from the host simulation of
+section 3.3, and the rest are planning estimates.
+
+| Day | Step | Duration |
+|---|---|---|
+| 1 | 5.1 Wiring, 5.2 Flash and boot log | 30 min |
+| 1 | 5.3 Provisioning and clock, plus the optional `ñ` network | 15–30 min |
+| 1 | 5.4 Comparison with the reference | 15 min to settle + 60 min |
+| 1 | 5.5 Cold alert | until the sensor is at ≤ 3 °C and back above 5 °C; depends on the cold source |
+| 1 | 5.7 Station-health alert, ending with a reset (EN) | 15 min |
+| 1 | 5.6 Mold: dry period of 6 h counted from that reset, with 5.8 inside it | 6 h |
+| 1 | 5.8 Wi-Fi outage, during the dry period | 15 min outage + 10 min |
+| 1–2 | 5.6 Mold: humid box until the onset, then out of the box until it clears | about 4 h + 4 h 30 min (overnight, with the watch running) |
+| 2 | 5.9 Battery divider and reading, including the split POST check | 30 min |
+| 2 | 5.10 Battery mode, including the onset across deep sleep | about 30 min |
+| 2 | Section 6 Restore the defaults | 5 min |
+| 2+ | 5.11 Rain (optional) | at least 3 h at one height, then the step |
+| 2–5 | BO-T2 ([autonomy-test.md](../autonomy-test.md)): currents, full charge, 72 h log | at least 3 days |
+
+The end of the BO-T2 discharge is where `ECO`, `SOS` and the low-battery part
+of `self` show up, including the eco/survival hysteresis of 0.4.0.
 
 ## 1. Safety
 
@@ -185,21 +240,29 @@ The OLED shows: the IP (or `BARNOWL` and the network state) in the header,
 `--.-C`, `----` and `HR --%`. `ECO` and `SOS` appear in the header at ≤ 25 %
 and ≤ 12 % battery, and stay until 30 % and 17 %.
 
-### 3.6 Changes after 0.3.1 to check on the board
+### 3.6 What changed in 0.4.0 and where to check it
 
-The branches merged after v0.3.1 changed the firmware in ways that only host
-tests have seen. Flash a build of `main` (not the v0.3.1 image) to check them
-during the steps below:
+Release 0.4.0 changed the firmware in ways that only host tests and the CI
+build have seen. Flash the v0.4.0 release image (section 5.2), not v0.3.1,
+and check these during the steps below:
 
 | Change | What to look for | Step |
 |---|---|---|
-| Alert onsets survive deep sleep | In battery mode, `since` of an active alert stays the same across two publish windows (it used to move forward every wake) | 5.10 |
-| One sensor read per wake | In battery mode the serial log shows one `t=...` line per wake, and `/api/v1/history` has one entry per wake, not two a second apart | 5.10 |
-| Trends ignore failed reads | After reconnecting the sensor (5.7), no arrow from a 0 °C reference: trends stay `unknown` or `stable` until an hour of valid readings exists | 5.7 |
-| Eco/survival hysteresis, 16 ADC reads | Near 25 %, `power.mode` does not alternate between `normal` and `eco` on consecutive wakes; `battery.mv` moves less between wakes than on v0.3.1 | 5.9, 5.10 |
-| Station counters | `power.wakes` grows by one per battery wake; `power.total_awake_s` grows by the wake length, quiet wakes included | 5.10 |
-| Form bodies and UTF-8 | The setup form works from a phone browser; a network name with `ñ` or an accent (a phone hotspot is the easy way) is joined | 5.3 |
-| History size | After 24 h of history, `GET /api/v1/history?hours=24` answers in full and the station keeps running (the JSON is about 40 KiB on a 72 KiB heap shared with Wi-Fi) | 5.8 |
+| Version | Boot line `barnowl 0.4.0`; `"version":"0.4.0"` in `/api/v1/now` | 5.2 |
+| Upgrade keeps the storage | Flashed over 0.3.1 without erasing: the Wi-Fi, the configuration and the history are still there, and `power.wakes` continues from the old count | 5.2 |
+| Form bodies and UTF-8 | The setup form works from a phone browser; a network name with `ñ` or an accent is joined | 5.3 |
+| History size | After 24 h of history, `GET /api/v1/history?hours=24` answers in full and the station keeps running (the JSON is about 40 KiB on a 72 KiB heap shared with Wi-Fi) | 5.6 (end) |
+| Trends ignore failed reads | After reconnecting the sensor, no arrow drawn from a 0 °C reference: trends stay `unknown` or `stable` until an hour of valid readings exists | 5.7 |
+| POST body in a later TCP segment | `curl -H "Expect: 100-continue"` holds the body back about a second; the change is still applied | 5.9 |
+| One sensor read per wake | In battery mode the serial log shows one `t=...` line per wake, and `/api/v1/history` gains one entry per wake, not two a second apart | 5.10 |
+| Alert onsets survive deep sleep | In battery mode, with the sensor unplugged, `since` of `self` is the time of the first wake without it and stays the same in later publish windows (it used to move forward every wake) | 5.10 |
+| Station counters | `power.wakes` grows by one per battery wake; `power.total_awake_s` grows by about the wake length | 5.10, BO-T2 |
+| 16 ADC reads | `battery.mv` moves less from wake to wake than on v0.3.1 | 5.9, 5.10, BO-T2 |
+| Eco/survival hysteresis | `power.mode` turns to `eco` at 25 % or less and does not go back to `normal` below 30 %; no alternation on consecutive wakes | end of BO-T2 |
+
+`tools/api_snapshot.py` prints the version, `wakes`, `total_awake_s` and each
+active alert with its onset (`self@1797193538`) on every line, which is enough
+for most of these checks.
 
 ## 4. Differences between the code and the documentation
 
@@ -267,30 +330,52 @@ Keep: a photo of the wiring.
 
 ### 5.2 Flash and boot log
 
-1. Flash the version under test. Once BO-A1 and BO-A2 are done, that is the
-   `v0.3.1` release image at `0x0`:
+1. Download `barnowl-v0.4.0.bin` and `SHA256SUMS` from the
+   [v0.4.0 release](https://github.com/techmiguel/barnowl/releases/tag/v0.4.0)
+   and check the image before flashing it.
+
+   Linux or macOS:
 
    ```sh
-   espflash write-bin --chip esp32 --port <port> 0x0 barnowl-v0.3.1.bin
+   sha256sum -c SHA256SUMS --ignore-missing     # must print "barnowl-v0.4.0.bin: OK"
    ```
 
-   Before that, build `main` and flash with espflash **3.3** (README §8).
-   espflash 4.x does not boot this rev 1.0 board.
-2. For a clean start (optional; erases journal, configuration and Wi-Fi):
+   Windows (cmd), in the download folder:
+
+   ```bat
+   certutil -hashfile barnowl-v0.4.0.bin SHA256
+   findstr barnowl-v0.4.0.bin SHA256SUMS
+   ```
+
+   The two hashes must be the same (`certutil` may print it in groups or in
+   capitals; compare the digits). Do not flash an image that does not match.
+2. Flash it at `0x0` with espflash **3.3** (4.x does not boot this rev 1.0
+   board):
+
+   ```sh
+   espflash write-bin --chip esp32 --port <port> 0x0 barnowl-v0.4.0.bin
+   ```
+
+   `<port>` is `COM4` or similar on Windows, `/dev/ttyUSB0` on Linux. The
+   image stops before the `storage` partition, so a station that ran 0.3.1
+   keeps its Wi-Fi, configuration and journal.
+3. For a clean start (optional; erases journal, configuration and Wi-Fi):
 
    ```sh
    espflash erase-parts --chip esp32 --port <port> --partition-table partitions.csv storage
    ```
 
-3. Open the monitor at 115200 and reset the board.
+4. Open the monitor at 115200 and reset the board:
+   `espflash monitor --chip esp32 --port <port>`.
 
-Expected (section 3.5): `i2c: device at 0x38`, `0x3C`, and `0x76` or `0x77`;
+Expected (section 3.5): the first line starts with `barnowl 0.4.0`; `i2c: device at 0x38`, `0x3C`, and `0x76` or `0x77`;
 `display: SSD1306 at 0x3C ready`; `sensor: ready`; with no Wi-Fi configured,
 `wifi: provisioning AP 'barnowl-setup' at http://192.168.4.1/`. The loop line
 should show `sensor=true alerts=0000`.
 
 Keep: the boot log, which addresses answered, the `version` reported by
-`/api/v1/now` and the commit or release flashed.
+`/api/v1/now` (it must be `0.4.0`), the SHA-256 check and, if the storage was
+not erased, whether the configuration and history from 0.3.1 were still there.
 
 ### 5.3 Provisioning and clock
 
@@ -303,8 +388,17 @@ Keep: the boot log, which addresses answered, the `version` reported by
 4. With Internet access it prints `sntp: clock synced`, and `/api/v1/now`
    reports `"time_synced": true`. The `~` before the clock disappears.
 
+5. Optional, UTF-8 network names (0.4.0): rename a phone hotspot to a name
+   with `ñ` or an accent (for example `Cañón`), open `http://<ip>/setup` from
+   a device on the station's network, and enter the hotspot's name and
+   password. Expected: the station reboots, joins the hotspot and shows its
+   new IP; a phone browser on the hotspot opens the dashboard. Then open
+   `/setup` again from the hotspot and put the home network back. If the
+   station cannot join a network it returns to `barnowl-setup` after 20 s in
+   bench mode, so a failure here is recoverable from step 1.
+
 Keep: a snapshot (`api_snapshot.py <ip>`), whether SNTP synced and how long it
-took.
+took, and whether the `ñ` network was joined.
 
 ### 5.4 Comparison with the reference (1 h)
 
@@ -376,6 +470,10 @@ leaves only one history entry per boot from before it.
    whatever the humidity.
 4. Take the sensor out. Expected: the alert clears when the mean falls below
    65 % (about 4 h 25 min from 80 % to 60 % in the host simulation).
+5. History size (section 3.6): once the station has run 24 h without a
+   reset, which is usually the morning of day 2, before 5.9 reboots it, take
+   one more snapshot (snapshots ask for 24 h by default). Expected: the full
+   answer, about 288 samples, and the station still answering afterwards.
 
 Keep: the `.jsonl`, onset and clear times with the humidity at each, and a
 photo of the banner.
@@ -392,9 +490,12 @@ Bench mode, sensor at room temperature.
    `"sensor":{"ok":false,...}` with `null` values and `"id":"self"` active in
    the API.
 4. Plug it back in. In bench mode the drivers are not probed again, so the
-   readings may or may not come back on their own. Write down which. If they
-   do not come back within a minute, reset the board (EN) and check that the
-   alert clears after boot.
+   readings may or may not come back on their own. Write down which, and
+   whether the trends stay `unknown` or `stable` (no arrow drawn from the
+   zeros of the failed reads). Then reset the board (EN) whether or not they
+   came back, and check that the alert clears after boot. This reset also
+   starts the 6 h dry period of the mold test (section 0.2): no more resets
+   until mold has cleared.
 5. Optional: boot with only the DHT11 or with the breakout unplugged and note
    `sensor: partial, missing ...` or `sensor: no AHT20, BMP280/BME280 or
    DHT11`.
@@ -435,10 +536,16 @@ Read section 1 again. USB connected throughout.
    stays up with the cell connected:
 
    ```sh
-   curl -d "power=1" http://<ip>/api/v1/config
+   curl -H "Expect: 100-continue" -d "power=1" http://<ip>/api/v1/config
    ```
 
-   The station reboots. `/api/v1/config` should show `"power_override":1`.
+   The `Expect` header makes curl send the headers, wait about a second and
+   then send the body in a later TCP segment, the way some browsers do: this
+   is the split-POST check of 0.4.0 (section 3.6). Expected answer
+   `{"saved":true,"restart":true}`. The station reboots, and
+   `/api/v1/config` should show `"power_override":1`. If it still shows `0`,
+   the body was lost: repeat without the header to carry on and write it down
+   as a failure.
 3. Connect the cell through the charger as section 1 and PINOUT.md describe.
    Measure the cell voltage with the multimeter at the cell terminals.
 4. Expected in `/api/v1/now`: `"battery":{"present":true,"mv":...,"percent":...,"usb":false}`
@@ -470,18 +577,37 @@ expected percent.
    connects, serves the API for about 8 s, turns the OLED off and sleeps 60 s.
 2. The log should end every wake with `sleep 60s`, and the next boot line
    should show `wake=Timer`.
-3. Catch the publish windows with
-   `api_snapshot.py <ip> --wait 120 --out ...` (repeat it, or loop it) and
-   record `power.awake_ms` over at least 10 wakes, `power.mode`,
-   `battery.days_left` and `power.autonomy_days`.
-4. To leave battery mode: disconnect the cell from the divider. Every wake is
+3. Start the logger for the whole step, which keeps one row per wake and
+   survives the sleep between windows:
+   `python tools/barnowl_log.py <ip> --out docs/tests/data/<date>/battery.csv`.
+   Over at least 10 wakes, record `awake_ms`, `power_mode`, `battery_days_left`
+   and `autonomy_days`. Checks for 0.4.0 (section 3.6): `version` is `0.4.0`;
+   `wakes` grows by one per row (every wake publishes with `publish=1`);
+   `total_awake_s` grows by about the length of a wake; one `t=...` line per
+   wake in the serial log.
+4. One history entry per wake: in a window, take
+   `api_snapshot.py <ip> --wait 120 --hours 1 --out ...` and count the samples
+   since the battery mode started. Expected: one per wake, an interval plus
+   the length of a wake apart, never two a second apart.
+5. Onset across deep sleep: unplug the sensor breakout (its four wires; the
+   cell stays as it is) and leave it out for at least three wakes. Every wake
+   is a fresh boot, so the log shows `sensor: no AHT20, BMP280/BME280 or
+   DHT11` (or `partial` with a DHT11 fitted) and the `self` alert. Take a
+   snapshot in two different windows (`--wait 120`). Expected: `self` active
+   in both, with the same `since`, equal to the `ts` of the first wake without
+   the sensor (it used to move forward every wake). The snapshot line shows it
+   as `alerts=self@<since>`.
+6. Plug the sensor back. Expected: the next wake probes it (`sensor: ready`)
+   and `self` clears on that wake.
+7. To leave battery mode: disconnect the cell from the divider. Every wake is
    a fresh boot, so the next wake (or a reset) finds no cell and starts in
    bench mode, with the API up all the time. A configuration change posted
    during a publish window is applied after that window, with a reboot
    (section 3.1).
 
-Keep: the `awake_ms` values, the log of two or three wakes, and a photo of the
-OLED during a wake.
+Keep: the logger CSV, the snapshots of steps 4 and 5, the log of two or
+three wakes (one with the sensor unplugged), and a photo of the OLED during a
+wake.
 
 ### 5.11 Rain alert (optional)
 
@@ -512,7 +638,9 @@ curl -d "interval=300&publish=3&power=0" http://<ip>/api/v1/config
 ```
 
 If the station is stuck in battery mode with a configuration it cannot leave,
-erase the storage partition (section 5.2, step 2) and provision it again.
+erase the storage partition (section 5.2, step 3) and provision it again.
+
+These are the settings BO-T2 runs with ([autonomy-test.md](../autonomy-test.md)).
 
 ## 7. What goes into the report
 

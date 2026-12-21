@@ -104,7 +104,8 @@ jobs:
             printf 'With esptool:\n\n'
             printf '```sh\nesptool.py --chip esp32 --port /dev/ttyUSB0 write_flash 0x0 %s\n```\n\n' "$image"
             printf 'Replace `/dev/ttyUSB0` with the board serial port (`COM4` on Windows).\n'
-            printf 'The attached `SHA256SUMS` can be checked with `sha256sum -c SHA256SUMS`.\n'
+            printf 'The attached `SHA256SUMS` can be checked with `sha256sum -c SHA256SUMS --ignore-missing`,\n'
+            printf 'or on Windows by comparing `certutil -hashfile %s SHA256` with its line.\n' "$image"
           } > dist/release-notes.md
           cat dist/release-notes.md
       - name: Publish GitHub release

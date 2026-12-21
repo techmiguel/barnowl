@@ -147,7 +147,7 @@ Board: **ESP32-D0WD rev1.0** (classic), 4 MiB flash, USB-CH340, integrated
 ### Button
 
 - GPIO33 to GND with the internal pull-up. It is reserved for "wake and stay
-  awake" in a future version; firmware 0.3 **does not** use it to wake.
+  awake" in a future version; firmware 0.4 **does not** use it to wake.
 - Do not use GPIO0 (BOOT) as a wake button: if held during reset, the chip enters
   download mode and the station does not start.
 

@@ -62,7 +62,7 @@ class Row:
     interval_s: Optional[int]
     awake_ms: Optional[int]
     autonomy_days: Optional[float]
-    # Station counters (firmware newer than 0.3.1): wakes since the statistics
+    # Station counters (firmware 0.4.0 and later): wakes since the statistics
     # were created and the seconds spent awake in them, HTTP window included.
     wakes: Optional[int] = None
     total_awake_s: Optional[int] = None
@@ -210,7 +210,7 @@ def station_counters(cell: Sequence[Row], result: Dict[str, object], notes: List
     `wakes` and `total_awake_s` grow with every wake on the cell, so their
     change between the first and the last row is what the station really spent
     awake, quiet wakes included. Returns the mean wake in ms, or None when the
-    log has no counters (firmware 0.3.1 and older) or they went backwards (power
+    log has no counters (firmware before 0.4.0) or they went backwards (power
     loss: the counters fall back to the last hourly flash copy).
     """
     counted = [row for row in cell if row.wakes is not None and row.total_awake_s is not None]
