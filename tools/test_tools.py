@@ -51,7 +51,15 @@ def now_json(now: int, mv: int, percent: int, mode: str = "normal", awake_ms: in
                 {"id": "cold", "name": "frio", "active": False, "since": 0, "condition": "x"},
                 {"id": "self", "name": "estado", "active": True, "since": now - 60, "condition": "x"},
             ],
-            "power": {"mode": mode, "interval_s": 300, "awake_ms": awake_ms, "autonomy_days": 3.21},
+            "power": {
+                "mode": mode,
+                "interval_s": 300,
+                "awake_ms": awake_ms,
+                "awake_ms_avg": awake_ms + 2000,
+                "wakes": now // 300,
+                "total_awake_s": now // 100,
+                "autonomy_days": 3.21,
+            },
             "network": {"state": "online", "ip": "192.168.1.50"},
         },
         separators=(",", ":"),
@@ -300,6 +308,32 @@ class AutonomyTests(unittest.TestCase):
         self.assertTrue(any("USB" in note for note in result["notes"]))
         self.assertTrue(any("72 h" in note for note in result["notes"]))
 
+    def test_station_counters_give_the_real_duty_cycle(self):
+        rows = synthetic_rows(72, 1.0)
+        # 12 wakes an hour; 18 s awake an hour (1.5 s per wake on average).
+        for hour, row in enumerate(rows):
+            row.wakes = 500 + 12 * hour
+            row.total_awake_s = 9000 + 18 * hour
+        result = autonomy.analyse(rows, self.settings, args(sleep_ua=20000, awake_ma=90))
+        self.assertEqual(result["station_wakes"], 12 * 72)
+        self.assertAlmostEqual(result["station_mean_wake_ms"], 1500.0, places=3)
+        self.assertAlmostEqual(result["station_duty_pct"], 0.5, places=3)
+        # The measured-input model uses that mean wake for every wake.
+        expected = autonomy.cycle_current_ma(300, 3, 20000, 90, 1500, 90, 1500)
+        self.assertAlmostEqual(result["measured_model_ma"], expected, places=6)
+        self.assertFalse(any("8000 ms HTTP window" in note for note in result["notes"]))
+        text = autonomy.report(result, self.settings)
+        self.assertIn("station counters: 864 wakes", text)
+
+    def test_counters_that_go_backwards_are_ignored(self):
+        rows = synthetic_rows(4, 1.0)
+        for hour, row in enumerate(rows):
+            row.wakes = 100 - hour
+            row.total_awake_s = 50
+        result = autonomy.analyse(rows, self.settings, args())
+        self.assertNotIn("station_wakes", result)
+        self.assertTrue(any("did not grow" in note for note in result["notes"]))
+
     def test_end_to_end_from_logger_csv(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "log.csv")
@@ -308,6 +342,8 @@ class AutonomyTests(unittest.TestCase):
                 logger.run(f"127.0.0.1:{station.port}", out, poll_s=0.01, every_s=0, max_rows=4, duration_s=5)
             rows = autonomy.load_rows(out)
             self.assertEqual(len(rows), 4)
+            self.assertEqual(rows[-1].wakes, (1000 + 900 * 3) // 300)
+            self.assertEqual(rows[-1].total_awake_s, (1000 + 900 * 3) // 100)
             settings = autonomy.load_settings(out + ".config.json", args())
             self.assertEqual(settings.publish_every, 3)
             self.assertEqual(settings.fw_sleep_ua, 20000)

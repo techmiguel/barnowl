@@ -11,7 +11,11 @@ use crate::sample::crc16_ccitt;
 pub const CONFIG_MAGIC: u32 = 0x424E_5731; // "BNW1"
 pub const CONFIG_VERSION: u8 = 1;
 pub const CONFIG_LEN: usize = 160;
-pub const STATS_MAGIC: u32 = 0x5354_4131; // "STA1"
+/// Statistics layout written after 0.3.1: adds the sub-second remainder of
+/// the awake total. Version 1 images ("STA1") are still read.
+pub const STATS_MAGIC: u32 = 0x5354_4132; // "STA2"
+/// Statistics layout up to 0.3.1, without the awake remainder.
+pub const STATS_MAGIC_V1: u32 = 0x5354_4131; // "STA1"
 pub const STATS_LEN: usize = 32;
 /// Statistics plus the time of the last flash save, carried across deep sleep.
 pub const STATS_CARRY_LEN: usize = STATS_LEN + 4 + 2;
@@ -234,6 +238,9 @@ pub struct Stats {
     pub last_sync_ts: u32,
     pub publish_count: u32,
     pub wifi_fail_streak: u8,
+    /// Milliseconds of awake time not yet counted in `total_awake_s`, so
+    /// wakes shorter than a second still add up.
+    pub awake_ms_remainder: u16,
 }
 
 impl Stats {
@@ -246,8 +253,9 @@ impl Stats {
         out[16..20].copy_from_slice(&self.last_sync_ts.to_le_bytes());
         out[20..24].copy_from_slice(&self.publish_count.to_le_bytes());
         out[24] = self.wifi_fail_streak;
-        let crc = crc16_ccitt(&out[..26]);
-        out[26..28].copy_from_slice(&crc.to_le_bytes());
+        out[26..28].copy_from_slice(&self.awake_ms_remainder.to_le_bytes());
+        let crc = crc16_ccitt(&out[..28]);
+        out[28..30].copy_from_slice(&crc.to_le_bytes());
         out
     }
 
@@ -255,13 +263,25 @@ impl Stats {
         if bytes.len() < 28 {
             return None;
         }
-        if u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) != STATS_MAGIC {
+        let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let remainder = if magic == STATS_MAGIC {
+            if bytes.len() < 30 {
+                return None;
+            }
+            let crc = u16::from_le_bytes([bytes[28], bytes[29]]);
+            if crc16_ccitt(&bytes[..28]) != crc {
+                return None;
+            }
+            u16::from_le_bytes([bytes[26], bytes[27]]).min(999)
+        } else if magic == STATS_MAGIC_V1 {
+            let crc = u16::from_le_bytes([bytes[26], bytes[27]]);
+            if crc16_ccitt(&bytes[..26]) != crc {
+                return None;
+            }
+            0
+        } else {
             return None;
-        }
-        let crc = u16::from_le_bytes([bytes[26], bytes[27]]);
-        if crc16_ccitt(&bytes[..26]) != crc {
-            return None;
-        }
+        };
         Some(Self {
             boot_count: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
             awake_ms_ema: u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
@@ -269,6 +289,7 @@ impl Stats {
             last_sync_ts: u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
             publish_count: u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
             wifi_fail_streak: bytes[24],
+            awake_ms_remainder: remainder,
         })
     }
 
@@ -279,9 +300,9 @@ impl Stats {
         } else {
             self.awake_ms_ema = (self.awake_ms_ema * 7 + awake_ms) / 8;
         }
-        self.total_awake_s = self
-            .total_awake_s
-            .saturating_add(awake_ms.saturating_add(500) / 1000);
+        let total_ms = self.awake_ms_remainder as u32 + awake_ms;
+        self.total_awake_s = self.total_awake_s.saturating_add(total_ms / 1000);
+        self.awake_ms_remainder = (total_ms % 1000) as u16;
     }
 
     /// Whether the statistics are due to be written to flash.
@@ -412,6 +433,42 @@ mod tests {
         assert_eq!(decoded.boot_count, 7);
         assert_eq!(decoded.awake_ms_ema, 2125);
         assert_eq!(decoded.total_awake_s, 5);
+    }
+
+    #[test]
+    fn short_wakes_add_up_to_whole_seconds() {
+        let mut stats = Stats::default();
+        // 400 ms wakes used to round to 0 s each.
+        for _ in 0..10 {
+            stats.note_awake(400);
+        }
+        assert_eq!(stats.total_awake_s, 4);
+        assert_eq!(stats.awake_ms_remainder, 0);
+        stats.note_awake(1750);
+        assert_eq!(stats.total_awake_s, 5);
+        assert_eq!(stats.awake_ms_remainder, 750);
+        let decoded = Stats::decode(&stats.encode()).unwrap();
+        assert_eq!(decoded, stats);
+    }
+
+    #[test]
+    fn version_1_statistics_are_still_read() {
+        // An image written by firmware 0.3.1 and earlier ("STA1").
+        let mut old = [0u8; STATS_LEN];
+        old[0..4].copy_from_slice(&STATS_MAGIC_V1.to_le_bytes());
+        old[4..8].copy_from_slice(&12u32.to_le_bytes());
+        old[8..12].copy_from_slice(&3400u32.to_le_bytes());
+        old[12..16].copy_from_slice(&95u32.to_le_bytes());
+        let crc = crc16_ccitt(&old[..26]);
+        old[26..28].copy_from_slice(&crc.to_le_bytes());
+        let stats = Stats::decode(&old).unwrap();
+        assert_eq!(stats.boot_count, 12);
+        assert_eq!(stats.awake_ms_ema, 3400);
+        assert_eq!(stats.total_awake_s, 95);
+        assert_eq!(stats.awake_ms_remainder, 0);
+        // A corrupt version 1 image is still rejected.
+        old[5] ^= 0xFF;
+        assert_eq!(Stats::decode(&old), None);
     }
 
     #[test]

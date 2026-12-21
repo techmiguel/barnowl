@@ -130,6 +130,33 @@ pub fn power_mode(percent: Option<u8>) -> PowerMode {
 
 pub const ECO_ENTER_PCT: u8 = 25;
 pub const SURVIVAL_ENTER_PCT: u8 = 12;
+/// A station in eco mode returns to normal only at this charge or above.
+pub const ECO_LEAVE_PCT: u8 = 30;
+/// A station in survival mode returns to eco only at this charge or above.
+pub const SURVIVAL_LEAVE_PCT: u8 = 17;
+
+/// Power mode with hysteresis around the thresholds of [`power_mode`].
+///
+/// The battery reading moves a few percent from wake to wake (ADC noise and
+/// the voltage sag under radio load), and near 25 % that was enough to switch
+/// between normal and eco on alternate wakes, changing the interval and the
+/// publication cadence each time. A mode is entered at the same thresholds as
+/// before and left only five points higher. On USB (no percentage) the
+/// station is always in normal mode.
+pub fn power_mode_after(previous: PowerMode, percent: Option<u8>) -> PowerMode {
+    let Some(pct) = percent else {
+        return PowerMode::Normal;
+    };
+    let entered = power_mode(Some(pct));
+    match previous {
+        PowerMode::Survival if pct < SURVIVAL_LEAVE_PCT => PowerMode::Survival,
+        PowerMode::Survival | PowerMode::Eco if pct < ECO_LEAVE_PCT => match entered {
+            PowerMode::Survival => PowerMode::Survival,
+            _ => PowerMode::Eco,
+        },
+        _ => entered,
+    }
+}
 
 /// Measurement interval for a mode: 1x, 2x or 4x the configured interval.
 pub fn effective_interval_s(base_interval_s: u32, mode: PowerMode) -> u32 {
@@ -239,5 +266,42 @@ mod tests {
         let days = autonomy_days(2000, Some(50), 10.0).unwrap();
         assert!((days - 4.166).abs() < 0.01);
         assert_eq!(autonomy_days(2000, None, 10.0), None);
+    }
+
+    #[test]
+    fn modes_are_left_five_points_above_where_they_are_entered() {
+        use PowerMode::*;
+        // Entering is unchanged.
+        assert_eq!(power_mode_after(Normal, Some(26)), Normal);
+        assert_eq!(power_mode_after(Normal, Some(25)), Eco);
+        assert_eq!(power_mode_after(Normal, Some(12)), Survival);
+        assert_eq!(power_mode_after(Eco, Some(12)), Survival);
+        // Noise around 25 % no longer flips the mode back.
+        assert_eq!(power_mode_after(Eco, Some(26)), Eco);
+        assert_eq!(power_mode_after(Eco, Some(29)), Eco);
+        assert_eq!(power_mode_after(Eco, Some(30)), Normal);
+        // Survival is left for eco at 17 %, and straight to normal at 30 %.
+        assert_eq!(power_mode_after(Survival, Some(13)), Survival);
+        assert_eq!(power_mode_after(Survival, Some(16)), Survival);
+        assert_eq!(power_mode_after(Survival, Some(17)), Eco);
+        assert_eq!(power_mode_after(Survival, Some(30)), Normal);
+        // USB, or a cell that disappeared, is normal mode.
+        assert_eq!(power_mode_after(Survival, None), Normal);
+    }
+
+    #[test]
+    fn a_noisy_reading_near_the_threshold_settles_in_one_mode() {
+        let readings = [27u8, 25, 27, 24, 26, 25, 28, 26];
+        let mut mode = PowerMode::Normal;
+        let mut switches = 0;
+        for pct in readings {
+            let next = power_mode_after(mode, Some(pct));
+            if next != mode {
+                switches += 1;
+            }
+            mode = next;
+        }
+        assert_eq!(mode, PowerMode::Eco);
+        assert_eq!(switches, 1);
     }
 }

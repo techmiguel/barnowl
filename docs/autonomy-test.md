@@ -11,7 +11,12 @@ on the 10 A / mA range before moving to µA).
 ## What the station can and cannot tell you
 
 - `/api/v1/now` gives `battery.mv`, `battery.percent`, `power.mode`,
-  `power.interval_s`, `power.awake_ms` and `power.autonomy_days`.
+  `power.interval_s`, `power.awake_ms` and `power.autonomy_days`. After
+  firmware 0.3.1 it also gives the station's own counters: `power.wakes`
+  (boots, one per wake on battery), `power.total_awake_s` (seconds awake
+  across those wakes, HTTP window and quiet wakes included, counted on battery
+  only) and `power.awake_ms_avg` (the moving average behind `autonomy_days`).
+  Their change over the log is the real duty cycle, measured by the chip.
 - In battery mode the station is reachable only while awake. It joins the
   Wi-Fi on every `publish_every`-th wake (3 by default: every 15 min at
   300 s) and answers HTTP for about 8 s after measuring. On the other wakes the
@@ -45,9 +50,11 @@ meter, meter to the board's battery input):
 
 A plain multimeter is too slow for the wakes: it gives the sleep current
 reliably and only a rough idea of the wake. Without an INA219, pass only
-`--sleep-ua` and `--awake-ma`; the script then estimates the publishing wake as
+`--sleep-ua` and `--awake-ma`. With firmware newer than 0.3.1 the script then
+takes the mean wake from the station's counters (every wake, quiet ones
+included). With older firmware it estimates the publishing wake as
 `awake_ms + 8000` and counts every wake as a publishing wake, which is
-pessimistic, and says so.
+pessimistic. It says which one it used.
 
 ## 2. The 72 h log
 
@@ -71,7 +78,8 @@ pessimistic, and says so.
 
 Columns: host time (UTC and epoch), station `now`, `time_synced`, firmware
 version, battery (`present`, `mv`, `percent`, `days_left`, `usb`), power
-(`mode`, `interval_s`, `awake_ms`, `autonomy_days`), sensor (`ok`, `temp_c`,
+(`mode`, `interval_s`, `awake_ms`, `awake_ms_avg`, `wakes`, `total_awake_s`,
+`autonomy_days`), sensor (`ok`, `temp_c`,
 `rh_pct`, `pressure_hpa`), active alert ids joined by `+`, network state and
 IP. An empty cell is a `null` from the API.
 

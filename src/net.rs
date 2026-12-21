@@ -69,6 +69,12 @@ pub struct AppState {
     pub net: NetState,
     pub ip: Option<Ipv4Addr>,
     pub awake_ms: u32,
+    /// Moving average of the wake length that feeds the autonomy estimate.
+    pub awake_ms_avg: u32,
+    /// Boots since the statistics were created (one per wake on battery).
+    pub wakes: u32,
+    /// Seconds spent awake across those wakes (counted on battery only).
+    pub total_awake_s: u32,
     pub interval_s: u32,
     pub now: u32,
     pub time_synced: bool,
@@ -739,10 +745,13 @@ fn now_json(state: &AppState) -> String {
 
     let _ = write!(
         out,
-        ",\"power\":{{\"mode\":\"{}\",\"interval_s\":{},\"awake_ms\":{},\"autonomy_days\":",
+        ",\"power\":{{\"mode\":\"{}\",\"interval_s\":{},\"awake_ms\":{},\"awake_ms_avg\":{},\"wakes\":{},\"total_awake_s\":{},\"autonomy_days\":",
         state.mode.api(),
         state.interval_s,
-        state.awake_ms
+        state.awake_ms,
+        state.awake_ms_avg,
+        state.wakes,
+        state.total_awake_s
     );
     push_opt_f32(&mut out, state.battery_days, 2);
     out.push_str("},\"network\":{\"state\":\"");
