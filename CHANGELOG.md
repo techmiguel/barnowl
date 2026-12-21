@@ -11,6 +11,7 @@ Firmware
 - The DHT11 backup is retried while the station runs. One lost read at boot used to disable it until the next reset.
 - An AHT20 whose humidity is stuck at full scale is no longer reported as 100 %RH when the DHT11 does not answer: the humidity is missing and the station-health alert is raised.
 - Trends ignore samples older than twice their window (2 h, or 6 h for pressure). After a long time switched off, the arrows compared with samples from before the outage.
+- After a power loss or an EN reset the restored clock is reported as not synced (`~`, `time_synced: false`) until SNTP or the setup form sets it. It used to inherit the flag of the last sample.
 
 ## 0.4.0 · 2026-12-21
 
