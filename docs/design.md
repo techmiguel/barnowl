@@ -138,3 +138,6 @@ stay "not yet measured" until the bench test fills them in.
 - **No authentication.** See [SECURITY.md](../SECURITY.md).
 - **The RC oscillator drifts.** The devkit has no 32 kHz crystal; without
   SNTP the clock is marked `~` on screen and `time_synced: false` in the API.
+- **The first sample after a power loss has an estimated time.** It is written
+  before the radio starts, so its time is the last journal time plus one
+  interval, and it is flagged as not synced. SNTP does not correct it later.
