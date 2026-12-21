@@ -136,4 +136,5 @@ Form fields `ssid` (required, up to 32 bytes), `pass` (up to 64 bytes), `tz`
 (minutes) and `epoch` (the browser's clock, Unix seconds). Values are UTF-8:
 a network called `Cañón` works. The station restarts and joins the network.
 If it cannot get an address it returns to the provisioning access point,
-after 20 s in bench mode or after six failed publish wakes on battery.
+after 20 s in bench mode or after six failed publish wakes on battery. The
+saved network is kept and tried again after 10 minutes or on a reset.
