@@ -1782,8 +1782,8 @@
 			(uuid "a3e7f597-d0fb-4cce-a572-824b0aa05806")
 		)
 		(fp_line
-			(start 1.075 1.075)
-			(end 1.225 1.075)
+			(start 1.2 1.1)
+			(end 1.35 1.1)
 			(stroke
 				(width 0.1)
 				(type solid)
@@ -13766,14 +13766,6 @@
 		(layer "F.Cu")
 		(net "/USB_DN")
 		(uuid "78d259ad-6f86-4411-9dd8-7f9834409c63")
-	)
-	(segment
-		(start 128.5277 139.9002)
-		(end 128.7148 139.7131)
-		(width 0.25)
-		(layer "F.Cu")
-		(net "/USB_DN")
-		(uuid "9be51b77-27af-4c2c-90ef-7445bff7414d")
 	)
 	(segment
 		(start 118.1773 137.9395)
