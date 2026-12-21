@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Tests for barnowl_log.py and barnowl_autonomy.py against a fake station.
+
+The fake station answers /api/v1/now with the same JSON shape that
+src/net.rs builds, and can be told to sleep (503, timeout, garbage) so the
+logger's error handling is exercised without hardware.
+
+    python3 -m unittest discover -s tools -p "test_*.py"
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from argparse import Namespace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import barnowl_autonomy as autonomy  # noqa: E402
+import barnowl_log as logger  # noqa: E402
+
+
+def now_json(now: int, mv: int, percent: int, mode: str = "normal", awake_ms: int = 3100) -> str:
+    """Same keys, order and null handling as net::now_json."""
+    return json.dumps(
+        {
+            "station": "barnowl",
+            "version": "0.3.1",
+            "now": now,
+            "time_synced": True,
+            "sensor": {
+                "ok": True,
+                "temp_c": 21.43,
+                "rh_pct": 48.2,
+                "pressure_hpa": 1013.27,
+                "error": {"temp_c": 0.3, "rh_pct": 2.0, "pressure_hpa": 1.0},
+            },
+            "battery": {"present": True, "mv": mv, "percent": percent, "days_left": 3.21, "usb": False},
+            "trends": {"temp": "stable", "rh": "rising", "pressure": "falling"},
+            "alerts": [
+                {"id": "rain", "name": "lluvia", "active": True, "since": now - 600, "condition": "x"},
+                {"id": "mold", "name": "moho", "active": False, "since": 0, "condition": "x"},
+                {"id": "cold", "name": "frio", "active": False, "since": 0, "condition": "x"},
+                {"id": "self", "name": "estado", "active": True, "since": now - 60, "condition": "x"},
+            ],
+            "power": {"mode": mode, "interval_s": 300, "awake_ms": awake_ms, "autonomy_days": 3.21},
+            "network": {"state": "online", "ip": "192.168.1.50"},
+        },
+        separators=(",", ":"),
+    )
+
+
+CONFIG_JSON = json.dumps(
+    {
+        "interval_s": 300,
+        "publish_every": 3,
+        "tz_offset_min": -240,
+        "power_override": 0,
+        "capacity_mah": 2000,
+        "sleep_current_ua": 20000,
+        "awake_current_ma": 90,
+        "ssid": "casa",
+        "thresholds": {"rain_drop_hpa": 1.5, "mold_rh": 70, "cold_c": 3.0, "low_battery_pct": 15},
+    }
+)
+
+
+class FakeStation:
+    """Serves a script of behaviours, one per /api/v1/now request."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.requests = 0
+        station = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # keep test output clean
+                pass
+
+            def do_GET(self):
+                if self.path == "/api/v1/config":
+                    return self._send(200, CONFIG_JSON)
+                if self.path != "/api/v1/now":
+                    return self._send(404, "not found")
+                station.requests += 1
+                step = station.script.pop(0) if station.script else ("503", None)
+                kind, body = step
+                if kind == "ok":
+                    self._send(200, body)
+                elif kind == "503":
+                    self._send(503, "starting")
+                elif kind == "garbage":
+                    self._send(200, '{"station":"barnowl","now":')
+                elif kind == "slow":
+                    time.sleep(0.6)
+                    try:
+                        self._send(200, body or "{}")
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass  # the logger gave up first, as it should
+                elif kind == "drop":
+                    self.connection.shutdown(socket.SHUT_RDWR)
+
+            def _send(self, status, body):
+                data = body.encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def read_csv(path):
+    with open(path, newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+class LoggerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = os.path.join(self.tmp.name, "sub", "log.csv")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_survives_sleep_errors_and_dedupes(self):
+        script = [
+            ("503", None),
+            ("garbage", None),
+            ("slow", now_json(999, 1, 1)),
+            ("drop", None),
+            ("ok", now_json(1000, 4100, 95)),
+            ("ok", now_json(1000, 4100, 95)),  # same reading inside one HTTP window
+            ("503", None),
+            ("ok", now_json(1900, 4080, 94, awake_ms=2950)),
+        ]
+        with FakeStation(script) as station:
+            rows = logger.run(
+                f"127.0.0.1:{station.port}",
+                self.out,
+                poll_s=0.01,
+                every_s=0,
+                timeout_s=0.3,
+                max_rows=2,
+                duration_s=10,
+            )
+        self.assertEqual(rows, 2)
+        data = read_csv(self.out)
+        self.assertEqual([row["station_now"] for row in data], ["1000", "1900"])
+        first = data[0]
+        self.assertEqual(first["battery_mv"], "4100")
+        self.assertEqual(first["battery_percent"], "95")
+        self.assertEqual(first["usb"], "false")
+        self.assertEqual(first["power_mode"], "normal")
+        self.assertEqual(first["interval_s"], "300")
+        self.assertEqual(first["awake_ms"], "3100")
+        self.assertEqual(first["autonomy_days"], "3.21")
+        self.assertEqual(first["alerts_active"], "rain+self")
+        self.assertEqual(first["version"], "0.3.1")
+        with open(self.out + ".config.json", encoding="utf-8") as handle:
+            config = json.load(handle)
+        self.assertEqual(config["publish_every"], 3)
+        self.assertEqual(config["sleep_current_ua"], 20000)
+        self.assertNotIn("ssid", config)
+
+    def test_unreachable_station_does_not_stop_the_logger(self):
+        port = free_port()  # nothing listens here: connection refused
+        rows = logger.run(f"127.0.0.1:{port}", self.out, poll_s=0.01, timeout_s=0.2, duration_s=0.3)
+        self.assertEqual(rows, 0)
+        self.assertEqual(read_csv(self.out), [])  # header only
+
+    def test_every_thins_rows_and_append_keeps_one_header(self):
+        script = [("ok", now_json(1000 + 5 * i, 4100, 95)) for i in range(20)]
+        with FakeStation(script) as station:
+            logger.run(f"127.0.0.1:{station.port}", self.out, poll_s=0.01, every_s=3600, duration_s=0.3)
+        with FakeStation([("ok", now_json(5000, 4000, 90))]) as station:
+            logger.run(f"127.0.0.1:{station.port}", self.out, poll_s=0.01, every_s=0, max_rows=1, duration_s=5)
+        data = read_csv(self.out)
+        self.assertEqual([row["station_now"] for row in data], ["1000", "5000"])
+
+    def test_refuses_a_foreign_csv(self):
+        os.makedirs(os.path.dirname(self.out))
+        with open(self.out, "w", encoding="utf-8") as handle:
+            handle.write("a,b\n1,2\n")
+        with self.assertRaises(SystemExit):
+            logger.run("127.0.0.1:1", self.out, duration_s=0)
+
+    def test_null_fields_become_empty_cells(self):
+        data = json.loads(now_json(1000, 4100, 95))
+        data["battery"] = {"present": False, "mv": None, "percent": None, "days_left": None, "usb": True}
+        data["power"]["autonomy_days"] = None
+        row = logger.row_from_now(data, 0)
+        self.assertEqual(row["battery_mv"], "")
+        self.assertEqual(row["battery_percent"], "")
+        self.assertEqual(row["autonomy_days"], "")
+        self.assertEqual(row["usb"], "true")
+
+
+def args(**overrides):
+    values = dict(
+        capacity_mah=None,
+        publish_every=None,
+        sleep_ua=None,
+        awake_ma=None,
+        wake_ms=None,
+        quiet_ma=None,
+        quiet_ms=None,
+    )
+    values.update(overrides)
+    return Namespace(**values)
+
+
+def synthetic_rows(hours: int, pct_per_hour: float, start_pct: float = 100.0, mode: str = "normal"):
+    rows = []
+    for hour in range(hours + 1):
+        pct = start_pct - pct_per_hour * hour
+        rows.append(
+            autonomy.Row(
+                t=1_800_000_000 + hour * 3600,
+                mv=int(4200 - 10 * hour),
+                percent=round(pct),
+                usb=False,
+                present=True,
+                mode=mode,
+                interval_s=300,
+                awake_ms=3000,
+                autonomy_days=3.0 * pct / 100.0,
+            )
+        )
+    return rows
+
+
+class AutonomyTests(unittest.TestCase):
+    settings = autonomy.Settings(capacity_mah=2000, publish_every=3, fw_awake_ma=90, fw_sleep_ua=20000)
+
+    def test_firmware_formula_matches_core(self):
+        # Same case as core::battery::duty_cycle_current_is_between_the_two_extremes.
+        current = autonomy.firmware_current_ma(300, 3000, 90.0, 50.0)
+        self.assertAlmostEqual(current, 0.9495, places=3)
+        # 2000 mAh at 10 mA = 200 h = 8.33 days.
+        self.assertAlmostEqual(autonomy.days_from_full(2000, 10.0), 8.333, places=2)
+
+    def test_cycle_model_splits_radio_and_quiet_wakes(self):
+        # One 11 s radio wake at 100 mA + two 1 s quiet wakes at 40 mA per 900 s,
+        # 20 mA asleep the rest.
+        current = autonomy.cycle_current_ma(300, 3, 20000, 100, 11000, 40, 1000)
+        expected = (100 * 11000 + 2 * 40 * 1000 + 20 * (900000 - 13000)) / 900000
+        self.assertAlmostEqual(current, expected, places=6)
+
+    def test_devkit_drain_is_recovered_from_the_cell(self):
+        # 20 mA from 2000 mAh is 1 %/h: 72 h drop 72 %, about 4.2 days from full.
+        rows = synthetic_rows(72, 1.0)
+        result = autonomy.analyse(rows, self.settings, args(sleep_ua=20000, awake_ma=90))
+        self.assertAlmostEqual(result["pct_per_hour"], 1.0, places=2)
+        self.assertAlmostEqual(result["cell_ma"], 20.0, places=1)
+        self.assertAlmostEqual(result["cell_days"], 4.17, places=1)
+        self.assertAlmostEqual(result["station_days"], 3.0, places=2)
+        fw = autonomy.firmware_current_ma(300, 3000, 90, 20000)
+        self.assertAlmostEqual(result["firmware_ma"], fw, places=6)
+        self.assertIsNotNone(result["measured_model_ma"])
+        self.assertTrue(any("8000 ms HTTP window" in note for note in result["notes"]))
+        self.assertFalse(any("not meaningful" in note for note in result["notes"]))
+
+    def test_small_drop_is_flagged(self):
+        rows = synthetic_rows(72, 0.05)  # low-power board: 3.6 % in 72 h
+        result = autonomy.analyse(rows, self.settings, args())
+        self.assertTrue(any("not meaningful" in note for note in result["notes"]))
+        self.assertTrue(any("currents not measured" in note for note in result["notes"]))
+
+    def test_usb_rows_are_ignored_and_short_logs_flagged(self):
+        rows = synthetic_rows(3, 1.0)
+        rows.append(autonomy.Row(rows[-1].t + 60, None, None, True, False, "normal", 300, 3000, None))
+        result = autonomy.analyse(rows, self.settings, args())
+        self.assertEqual(result["cell_rows"], 4)
+        self.assertTrue(any("USB" in note for note in result["notes"]))
+        self.assertTrue(any("72 h" in note for note in result["notes"]))
+
+    def test_end_to_end_from_logger_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "log.csv")
+            script = [("ok", now_json(1000 + 900 * i, 4100 - 5 * i, 95 - i)) for i in range(4)]
+            with FakeStation(script) as station:
+                logger.run(f"127.0.0.1:{station.port}", out, poll_s=0.01, every_s=0, max_rows=4, duration_s=5)
+            rows = autonomy.load_rows(out)
+            self.assertEqual(len(rows), 4)
+            settings = autonomy.load_settings(out + ".config.json", args())
+            self.assertEqual(settings.publish_every, 3)
+            self.assertEqual(settings.fw_sleep_ua, 20000)
+            # Host timestamps are milliseconds apart here, so only check it runs.
+            text = autonomy.report(autonomy.analyse(rows, settings, args()), settings)
+            self.assertIn("firmware model", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
