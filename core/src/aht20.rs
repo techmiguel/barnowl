@@ -68,6 +68,24 @@ pub fn decode(bytes: &[u8; 7]) -> Option<Reading> {
     })
 }
 
+/// From this humidity (%) up, a backup sensor is preferred to the AHT20.
+pub const RH_SUSPECT: f32 = 99.0;
+/// The humidity channel at full scale (`0xFFFFF`), as a broken AHT20 reports it.
+pub const RH_FULL_SCALE: f32 = 99.99;
+
+/// Choose the humidity to report from the AHT20 and an optional backup (DHT11).
+///
+/// The AHT20 wins while it is healthy because it is more accurate. At full
+/// scale with no backup the humidity is unknown (`None`): the first prototype's
+/// AHT20 is stuck there, and a false 100 % would raise the mold alert.
+pub fn pick_humidity(aht20: Option<f32>, backup: Option<f32>) -> Option<f32> {
+    match aht20 {
+        Some(rh) if rh < RH_SUSPECT => Some(rh),
+        Some(rh) => backup.or((rh < RH_FULL_SCALE).then_some(rh)),
+        None => backup,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +132,19 @@ mod tests {
         let mut bytes = encode(400_000, 500_000);
         bytes[0] |= STATUS_BUSY;
         assert_eq!(decode(&bytes), None);
+    }
+
+    #[test]
+    fn a_stuck_humidity_channel_is_never_reported() {
+        assert_eq!(pick_humidity(Some(55.0), Some(60.0)), Some(55.0));
+        assert_eq!(pick_humidity(Some(55.0), None), Some(55.0));
+        assert_eq!(pick_humidity(None, Some(60.0)), Some(60.0));
+        assert_eq!(pick_humidity(None, None), None);
+        // Fog: high, but not full scale.
+        assert_eq!(pick_humidity(Some(99.5), None), Some(99.5));
+        let stuck = decode(&encode(408_843, 1_048_575)).unwrap().rh_pct;
+        assert_eq!(pick_humidity(Some(stuck), Some(66.8)), Some(66.8));
+        assert_eq!(pick_humidity(Some(stuck), None), None);
     }
 
     #[test]
