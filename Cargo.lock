@@ -22,7 +22,7 @@ checksum = "7b7e4c2464d97fe331d41de9d5db0def0a96f4d823b8b32a2efd503578988973"
 
 [[package]]
 name = "barnowl"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "barnowl-core",
  "chrono",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "barnowl-core"
-version = "0.1.0"
+version = "0.3.1"
 
 [[package]]
 name = "basic-toml"
