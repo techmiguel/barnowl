@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for the bench tools (barnowl_log.py, barnowl_autonomy.py, api_snapshot.py).
+"""Tests for the bench tools (barnowl_log.py, barnowl_autonomy.py, api_snapshot.py,
+journal_dump.py).
 
 The fake station answers /api/v1/now with the same JSON shape that
 src/net.rs builds, and can be told to sleep (503, timeout, garbage) so the
@@ -27,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api_snapshot as snapshot  # noqa: E402
 import barnowl_autonomy as autonomy  # noqa: E402
 import barnowl_log as logger  # noqa: E402
+import journal_dump  # noqa: E402
 
 
 def now_json(now: int, mv: int, percent: int, mode: str = "normal", awake_ms: int = 3100) -> str:
@@ -369,6 +371,60 @@ class SnapshotSummaryTests(unittest.TestCase):
         line = snapshot.summary(now)
         self.assertIn("wakes=None total_awake_s=None", line)
         self.assertTrue(line.endswith("alerts=-"))
+
+
+class JournalDumpTests(unittest.TestCase):
+    """A storage image built the way src/storage.rs writes it."""
+
+    @staticmethod
+    def record(ts, mv, flags):
+        import struct
+        raw = struct.pack("<IhHIHHH", ts, 2143, 4820, 101327, mv, flags, 0)
+        return raw + struct.pack("<H", journal_dump.crc16_ccitt(raw))
+
+    def image(self):
+        import struct
+        crc = journal_dump.crc16_ccitt
+        storage = bytearray(b"\xff" * journal_dump.STORAGE_SIZE)
+
+        def sector(index, seq, recs):
+            base = journal_dump.JOURNAL_OFFSET + index * journal_dump.SECTOR_SIZE
+            header = struct.pack("<II4x", journal_dump.SECTOR_MAGIC, seq)
+            storage[base:base + 14] = header + struct.pack("<H", crc(header))
+            for slot, raw in enumerate(recs):
+                start = base + journal_dump.SECTOR_HEADER + slot * journal_dump.RECORD_SIZE
+                storage[start:start + journal_dump.RECORD_SIZE] = raw
+
+        # The newer sector sits first in flash; a torn record ends the older one.
+        sector(0, 8, [self.record(3000, 3950, 0x1003 | 0x10 | 0x800)])
+        sector(5, 7, [self.record(1000, 4100, 0x0007), self.record(2000, 4000, 0x0002), b"\x00" * 20,
+                      self.record(9999, 1, 1)])
+        stats = struct.pack("<IIIIIIBxH", 0x53544132, 42, 3500, 120, 2900, 0, 0, 0)
+        stats += struct.pack("<H", crc(stats)) + bytes(2)
+        for base, seq, boots in ((0, 4, 40), (journal_dump.SECTOR_SIZE, 5, 42)):
+            payload = bytes(journal_dump.CONFIG_LEN) + stats.replace(struct.pack("<I", 42), struct.pack("<I", boots), 1)
+            head = struct.pack("<II", journal_dump.STATE_MAGIC, seq) + struct.pack("<H", crc(payload)) + bytes(6)
+            storage[base:base + len(head + payload)] = head + payload
+        return bytes(storage)
+
+    def test_records_follow_the_sector_sequence_and_stop_at_a_torn_write(self):
+        rows = [journal_dump.row(r) for r in journal_dump.records(self.image())]
+        self.assertEqual([r["ts"] for r in rows], [1000, 2000, 3000])
+        self.assertEqual(rows[0]["temp_c"], "21.43")
+        self.assertEqual(rows[1]["temp_c"], "")  # sensor flag clear
+        self.assertEqual(rows[2]["mode"], "eco")
+        self.assertEqual(rows[2]["alerts"], "self")
+        self.assertEqual(rows[2]["published"], 1)
+        self.assertEqual(rows[0]["time_synced"], 1)
+
+    def test_newest_state_copy_and_full_flash_dump(self):
+        stats = journal_dump.statistics(self.image())
+        self.assertEqual(stats["wakes"], 42)
+        self.assertEqual(stats["total_awake_s"], 120)
+        full = bytes(0x400000 - journal_dump.STORAGE_SIZE) + self.image()
+        self.assertEqual(journal_dump.storage_of(full), self.image())
+        with self.assertRaises(ValueError):
+            journal_dump.storage_of(b"short")
 
 
 if __name__ == "__main__":

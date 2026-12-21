@@ -2,6 +2,11 @@
 
 Versions follow [SemVer](https://semver.org/). The firmware reports its version in `/api/v1/now` (`"version"`).
 
+## Unreleased
+
+Tooling
+- `tools/journal_dump.py` decodes the flash journal read over USB (`espflash read-flash`), one row per wake, so a battery run needs no computer on the station's network.
+
 ## 0.4.1 · 2026-12-21
 
 Patch version: fixes for what the first bench session of the v0.4.0 image

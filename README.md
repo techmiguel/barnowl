@@ -292,7 +292,7 @@ or in the router.
 | Unit tests (82) | `core/src/*.rs` | CRC and record packing, the ring and its windows, trends, Li-ion curve, modes and hysteresis, autonomy, all four alerts with their hysteresis and onsets, BME280 compensation against the datasheet example, AHT20 and DHT11 decoding, dates, configuration and statistics formats, HTTP framing and forms |
 | Property tests (18) | `core/tests/properties.rs` | Formats roundtrip and reject any single flipped bit, decoders never panic on arbitrary bytes, the ring keeps order, rising pressure never means rain, and restoring alerts from the journal on every wake matches a station that never sleeps |
 | Replay | `core/examples/replay.rs` | 24 synthetic hours through the rules, printed as the alert timeline |
-| Bench tools (15) | `tools/test_tools.py` | Logger, autonomy comparison and snapshot summary against a fake station |
+| Bench tools (17) | `tools/test_tools.py` | Logger, autonomy comparison and snapshot summary against a fake station; journal decoding from a storage image |
 | Firmware build | CI | `cargo build --release` for `xtensa-esp32-none-elf`, image size in the summary |
 | Board design | CI (`hw-verify`) | kicad-verify fab gate on `hardware/` |
 
@@ -331,7 +331,7 @@ src/                      firmware
   net.rs                  Wi-Fi, SNTP, HTTP, DHCP, provisioning
   display.rs              SSD1306 and the 128x64 layout
   pending.rs timebase.rs  RTC slow memory across resets; wall clock
-tools/                    bench logger, autonomy comparison, API snapshots
+tools/                    bench logger, autonomy comparison, API snapshots, journal dump
 docs/                     design, API, autonomy test, bench protocol and reports
 hardware/barnowl-lp/      KiCad 10 low-power board (design only)
 ```

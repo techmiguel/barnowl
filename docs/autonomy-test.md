@@ -114,6 +114,33 @@ version, battery (`present`, `mv`, `percent`, `days_left`, `usb`), power
 `rh_pct`, `pressure_hpa`), active alert ids joined by `+`, network state and
 IP. An empty cell is a `null` from the API.
 
+### Without a computer on the network: the journal over USB
+
+The station writes one 20-byte record to flash on every wake: time, readings,
+battery millivolts, power mode, alerts and whether it published. The ring
+holds 2856 records, about nine days at 300 s, so a 72 h run fits with room to
+spare. Nothing has to listen during the run:
+
+1. Charge the cell, connect it, unplug USB and note the time.
+2. After 72 h (or when the station stops), plug USB in and read the storage
+   partition at once. espflash puts the chip in its bootloader, so the reading
+   is taken before the firmware runs on USB power:
+
+   ```bash
+   espflash read-flash --chip esp32 --port COM4 0x3F0000 0x10000 storage.bin
+   python3 tools/journal_dump.py storage.bin --out bench/journal-72h.csv
+   ```
+
+3. The CSV has one row per wake: `ts`, readings, `battery_mv`, `mode`,
+   `alerts` and `published`. Its last line on screen gives the station's
+   counters from the hourly copy (`wakes`, `total_awake_s`).
+
+What the journal does not have: `awake_ms` of each wake and `autonomy_days`.
+The mean wake comes from the growth of `total_awake_s` divided by the growth
+of `wakes`, which needs the counters at the start too: take a snapshot of
+`/api/v1/now` before unplugging USB. Reading the flash never writes to it; the Wi-Fi
+name and password stored there are not printed.
+
 ## 3. The comparison
 
 ```bash
@@ -172,3 +199,6 @@ connections, broken JSON) and drains a synthetic cell:
 ```bash
 python3 -m unittest discover -s tools -p "test_*.py"
 ```
+
+`journal_dump.py` is tested on a storage image built the way `src/storage.rs`
+writes it: sectors out of order, a torn record and two state copies.
