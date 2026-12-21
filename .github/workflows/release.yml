@@ -34,6 +34,10 @@ jobs:
       # Same toolchain as ci.yml: esp-hal 0.23 and espflash 3.3 are required by
       # the ESP32-D0WD rev1.0 board.
       - uses: esp-rs/xtensa-toolchain@v1.7
+        env:
+          # espup asks the GitHub API for the latest Xtensa toolchain; without
+          # a token the shared runners hit the anonymous rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           default: true
           buildtargets: esp32
